@@ -1,0 +1,731 @@
+#include "test_framework.hpp"
+
+#include <random>
+#include <sstream>
+
+using cd = std::complex<double>;
+using cld = std::complex<long double>;
+
+// ============================================================================
+// Helper to solve a real quartic given 5 coefficients (c0..c4) in double
+// ============================================================================
+static pvector<cd, 4> solve_real_double(const std::array<double, 5>& c,
+                                        bool always_d20 = false) {
+  quartic<double> Q;
+  if (always_d20) Q.set_check_always_d20(true);
+  pvector<double, 5> cpv;
+  cpv << c[0], c[1], c[2], c[3], c[4];
+  Q.set_coeff(cpv);
+  pvector<cd, 4> r;
+  Q.find_roots(r);
+  return r;
+}
+
+// ============================================================================
+// 1. All 24 Benchmark Cases from Table 1 of ACM TOMS Algorithm 1010
+// ============================================================================
+TEST_CASE("real_table1_cases_1_to_22") {
+  struct CaseSpec {
+    int id;
+    std::array<cld, 4> roots;
+    double max_rel_tol;
+  };
+
+  // Tolerances match Table 2 of Article.pdf (with small headroom for cross-platform libm)
+  std::vector<CaseSpec> cases = {
+      {1,  {cld(1e9L), cld(1e6L), cld(1e3L), cld(1.0L)}, 1e-14},
+      {2,  {cld(2.003L), cld(2.002L), cld(2.001L), cld(2.0L)}, 5e-6},
+      {3,  {cld(1e53L), cld(1e50L), cld(1e49L), cld(1e47L)}, 1e-14},
+      {4,  {cld(1e14L), cld(2.0L), cld(1.0L), cld(-1.0L)}, 1e-14},
+      {5,  {cld(-2e7L), cld(1e7L), cld(1.0L), cld(-1.0L)}, 1e-14},
+      {6,  {cld(1e7L), cld(-1e6L), cld(1.0L, 1.0L), cld(1.0L, -1.0L)}, 1e-14},
+      {7,  {cld(-7.0L), cld(-4.0L), cld(-1e6L, 1e5L), cld(-1e6L, -1e5L)}, 1e-14},
+      {8,  {cld(1e8L), cld(11.0L), cld(1e3L, 1.0L), cld(1e3L, -1.0L)}, 1e-14},
+      {9,  {cld(1e7L, 1e6L), cld(1e7L, -1e6L), cld(1.0L, 2.0L), cld(1.0L, -2.0L)}, 1e-14},
+      {10, {cld(1e4L, 3.0L), cld(1e4L, -3.0L), cld(-7.0L, 1e3L), cld(-7.0L, -1e3L)}, 1e-14},
+      {11, {cld(1.001L, 4.998L), cld(1.001L, -4.998L), cld(1.0L, 5.001L), cld(1.0L, -5.001L)}, 1e-12},
+      {12, {cld(1e3L, 3.0L), cld(1e3L, -3.0L), cld(1e3L, 1.0L), cld(1e3L, -1.0L)}, 1e-12},
+      {13, {cld(2.0L, 1e4L), cld(2.0L, -1e4L), cld(1.0L, 1e3L), cld(1.0L, -1e3L)}, 1e-14},
+      {14, {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(1000.0L)}, 1e-12},
+      {15, {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(1e-15L)}, 1e-14},
+      {16, {cld(1.0L, 0.1L), cld(1.0L, -0.1L), cld(1e16L, 1e7L), cld(1e16L, -1e7L)}, 1e-8},
+      {17, {cld(10000.0L), cld(10001.0L), cld(10010.0L), cld(10100.0L)}, 5e-6},
+      {18, {cld(40000.0L, 300.0L), cld(40000.0L, -300.0L), cld(30000.0L, 7000.0L), cld(30000.0L, -7000.0L)}, 1e-13},
+      {19, {cld(1e44L), cld(1e30L), cld(1e30L), cld(1.0L)}, 5e-8},
+      {20, {cld(1e14L), cld(1e7L), cld(1e7L), cld(1.0L)}, 1e-7},
+      {21, {cld(1e15L), cld(1e7L), cld(1e7L), cld(1.0L)}, 1e-14},
+      {22, {cld(1e154L), cld(1e152L), cld(10.0L), cld(1.0L)}, 1e-14},
+      // Variants from accuracytest.cpp (Case 15 with 2^-48, Case 18 with 4e5)
+      {115, {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(std::pow(2.0L, -48))}, 1e-14},
+      {118, {cld(4e5L, 300.0L), cld(4e5L, -300.0L), cld(30000.0L, 7000.0L), cld(30000.0L, -7000.0L)}, 1e-14},
+  };
+
+  for (const auto& cs : cases) {
+    auto coeff = qtest::coeffs_from_real_roots_ld<double>(cs.roots);
+    auto r = solve_real_double(coeff);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> expected;
+    for (int i = 0; i < 4; ++i) {
+      expected[i] = cd(static_cast<double>(cs.roots[i].real()),
+                       static_cast<double>(cs.roots[i].imag()));
+    }
+    double err = qtest::max_root_rel_error<double>(r, expected);
+    if (err > cs.max_rel_tol) {
+      std::cerr << "  Table 1 Case " << cs.id << " max rel err = " << err
+                << " > tol " << cs.max_rel_tol << "\n";
+    }
+    CHECK_LE(err, cs.max_rel_tol);
+    // Also verify Vieta backward error is near machine precision for non-overflowing cases
+    if (cs.id != 22) {
+      std::array<cd, 5> cc = {coeff[0], coeff[1], coeff[2], coeff[3], coeff[4]};
+      CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-12);
+    }
+  }
+}
+
+TEST_CASE("real_table1_cases_23_and_24_and_extra_regressions") {
+  // Case 23: a=1, b=1, c=3/8, d=1e-3 (d2 ~ 0)
+  {
+    std::array<double, 5> c23 = {1e-3, 3.0 / 8.0, 1.0, 1.0, 1.0};
+    auto r = solve_real_double(c23);
+    CHECK(qtest::all_roots_finite<double>(r));
+    // Reference roots from Table 3 of Article.pdf
+    std::array<cd, 4> ref23 = {
+        cd(-0.25, 0.828350341238939),
+        cd(-0.25, -0.828350341238939),
+        cd(-0.4973141480600485, 0.0),
+        cd(-0.00268585193995149, 0.0)
+    };
+    double err = qtest::max_root_rel_error<double>(r, ref23);
+    CHECK_LE(err, 1e-13);
+  }
+
+  // Case 24: widely spread coefficients with S = 1e30 -> roots -S, S, 1, 1/S
+  {
+    double S = 1e30;
+    std::array<double, 5> c24 = {-S, S * S + S, 1.0 / S - S * S, -(1.0 + 1.0 / S), 1.0};
+    auto r = solve_real_double(c24);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> ref24 = {cd(-S, 0.0), cd(S, 0.0), cd(1.0, 0.0), cd(1.0 / S, 0.0)};
+    double err = qtest::max_root_rel_error<double>(r, ref24);
+    CHECK_LE(err, 1e-14);
+  }
+
+  // GitHub regression polynomials commented in quartic.cpp (biquadratic / d2=0 cases)
+  {
+    std::array<double, 5> cg1 = {10147.0, 0.0, -30266.0, 0.0, -40413.0};
+    auto r1 = solve_real_double(cg1);
+    CHECK(qtest::all_roots_finite<double>(r1));
+    std::array<cd, 5> cg1c = {cg1[0], cg1[1], cg1[2], cg1[3], cg1[4]};
+    CHECK_LE(qtest::vieta_backward_error<double>(cg1c, r1), 1e-13);
+
+    std::array<double, 5> cg2 = {17654.0, 0.0, -15252.0, 0.0, -32906.0};
+    auto r2 = solve_real_double(cg2);
+    CHECK(qtest::all_roots_finite<double>(r2));
+    std::array<cd, 5> cg2c = {cg2[0], cg2[1], cg2[2], cg2[3], cg2[4]};
+    CHECK_LE(qtest::vieta_backward_error<double>(cg2c, r2), 1e-13);
+  }
+}
+
+// ============================================================================
+// 2. Bug Detection: Missing meps* in oqs_calc_phi0 Newton-Raphson Trigger
+//    (quartic.hpp:923 checks `abs(f) > maxtt` instead of `abs(f) > meps*maxtt`)
+// ============================================================================
+TEST_CASE("bug_oqs_calc_phi0_nr_refinement_active") {
+  quartic<double> Q;
+  const double meps = QuarticTestAccess::get_meps<quartic<double>, double>(Q);
+
+  // Test across multiple quartics where analytic depressed cubic root has residual > meps*maxtt
+  // (e.g., Case 2, Case 12, Case 17, and synthetic ill-conditioned cubics).
+  std::vector<std::array<cld, 4>> root_sets = {
+      {cld(2.003L), cld(2.002L), cld(2.001L), cld(2.0L)},
+      {cld(1e3L, 3.0L), cld(1e3L, -3.0L), cld(1e3L, 1.0L), cld(1e3L, -1.0L)},
+      {cld(10000.0L), cld(10001.0L), cld(10010.0L), cld(10100.0L)},
+      {cld(1.0L), cld(1.0L + 1e-7L), cld(-1.0L), cld(-1.0L + 2e-7L)},
+      {cld(50.0L, 0.01L), cld(50.0L, -0.01L), cld(50.001L, 0.02L), cld(50.001L, -0.02L)},
+  };
+
+  int improved_count = 0;
+  for (const auto& rs : root_sets) {
+    auto c = qtest::coeffs_from_real_roots_ld<double>(rs);
+    double a = c[3], b = c[2], cc = c[1], d = c[0];
+
+    // Recompute exact shifted g, h as oqs_calc_phi0 does
+    double diskr = 9.0 * a * a - 24.0 * b;
+    double s = (diskr > 0.0)
+                   ? ((a > 0.0) ? -2.0 * b / (3.0 * a + std::sqrt(diskr))
+                                : -2.0 * b / (3.0 * a - std::sqrt(diskr)))
+                   : -a / 4.0;
+    double aq = a + 4.0 * s;
+    double bq = b + 3.0 * s * (a + 2.0 * s);
+    double cq = cc + s * (2.0 * b + s * (3.0 * a + 4.0 * s));
+    double dq = d + s * (cc + s * (b + s * (a + s)));
+    double gg = bq * bq / 9.0;
+    double hh = aq * cq;
+    double g = hh - 4.0 * dq - 3.0 * gg;
+    double h = (8.0 * dq + hh - 2.0 * gg) * bq / 3.0 - cq * cq - dq * aq * aq;
+
+    double phi_analytic = 0.0;
+    QuarticTestAccess::solve_cubic_depressed(Q, g, h, phi_analytic);
+    double f_analytic = phi_analytic * (phi_analytic * phi_analytic + g) + h;
+
+    double phi0 = 0.0;
+    QuarticTestAccess::calc_phi0(Q, a, b, cc, d, phi0, 0);
+    double f_refined = phi0 * (phi0 * phi0 + g) + h;
+
+    double maxtt = std::max({std::abs(phi0 * phi0 * phi0), std::abs(g * phi0), std::abs(h)});
+    if (std::abs(f_analytic) > meps * maxtt) {
+      // NR MUST have refined phi0 when analytic residual exceeded machine eps
+      if (std::abs(f_refined) < std::abs(f_analytic)) {
+        improved_count++;
+      }
+      CHECK_LE(std::abs(f_refined), 4.0 * meps * maxtt);
+    }
+  }
+  // Ensure at least one test case actually exercised NR improvement
+  CHECK_LT(0, improved_count);
+}
+
+// ============================================================================
+// 3. Bug Detection: oqs_NRabcd relative vs. absolute error tracking
+//    (quartic.hpp:1117-1126 updates xmin on errfa instead of errf)
+// ============================================================================
+TEST_CASE("bug_nr_abcd_tracks_relative_error_on_scaled_quartic") {
+  quartic<double> Q;
+  // Exact factors: (x^2 + 1*x + 1e15)(x^2 - 2*x + 2e15)
+  // => d = 2e30, c = 0, b = 3e15 - 2, a = -1.
+  // Perturb aq = 1 + 1e-3, cq = -2 - 2e-3 (keeping bq = 1e15, dq = 2e15):
+  //   fvec[0] = 0, fvec[1] = 0, fvec[2] = -4.002e-3, fvec[3] = -1e-3
+  //   => initial errfa = 5e-3, initial errf = 1e-3.
+  // On NR step 1, relative error errf drops to ~1e-16, while roundoff in bq*dq - d (~1e14)
+  // makes absolute error errfa jump by 10^16! Tracking errfa rejects the improvement.
+  double aq0 = 1.0, bq0 = 1e15, cq0 = -2.0, dq0 = 2e15;
+  double a = aq0 + cq0;
+  double b = bq0 + aq0 * cq0 + dq0;
+  double c = bq0 * cq0 + aq0 * dq0;
+  double d = bq0 * dq0;
+
+  double aq = aq0 + 1e-3;
+  double bq = bq0;
+  double cq = cq0 - 2e-3;
+  double dq = dq0;
+
+  QuarticTestAccess::nr_abcd(Q, a, b, c, d, aq, bq, cq, dq);
+
+  // After NR, aq and cq must be refined close to 1.0 and -2.0, not stuck at 1e-3 error!
+  CHECK_NEAR(aq, aq0, 1e-10);
+  CHECK_NEAR(cq, cq0, 1e-10);
+}
+
+// ============================================================================
+// 4. White-Box Depressed Cubic Solver & handle_inf Branch Coverage
+// ============================================================================
+TEST_CASE("depressed_cubic_all_branches_and_handle_inf") {
+  quartic<double> Q;
+  const double maxf2 = QuarticTestAccess::get_maxf2<quartic<double>, double>(Q);
+  const double maxf3 = QuarticTestAccess::get_maxf3<quartic<double>, double>(Q);
+
+  auto verify_cubic_root = [](double b, double c, double sol, double tol) {
+    CHECK(std::isfinite(sol));
+    double res = sol * (sol * sol + b) + c;
+    double scale = std::max({std::abs(sol * sol * sol), std::abs(b * sol), std::abs(c), 1.0});
+    CHECK_LE(std::abs(res) / scale, tol);
+  };
+
+  // Standard path: R^2 < Q^3 (3 real roots), theta < pi/2 (c > 0) and theta >= pi/2 (c < 0)
+  {
+    double sol = 0.0;
+    QuarticTestAccess::solve_cubic_depressed(Q, -12.0, 4.0, sol);   // theta < pi/2
+    verify_cubic_root(-12.0, 4.0, sol, 1e-14);
+    CHECK_LT(sol, 0.0);  // dominant root is negative when c > 0
+
+    QuarticTestAccess::solve_cubic_depressed(Q, -12.0, -4.0, sol);  // theta > pi/2
+    verify_cubic_root(-12.0, -4.0, sol, 1e-14);
+    CHECK_LT(0.0, sol);  // dominant root is positive when c < 0
+
+    // R = 0, Q > 0 -> theta = pi/2
+    QuarticTestAccess::solve_cubic_depressed(Q, -9.0, 0.0, sol);
+    verify_cubic_root(-9.0, 0.0, sol, 1e-14);
+    CHECK_NEAR(std::abs(sol), 3.0, 1e-14);
+  }
+
+  // Standard path: R^2 >= Q^3 (1 real root): R > 0, R < 0, A == 0 (b=0, c=0)
+  {
+    double sol = 0.0;
+    QuarticTestAccess::solve_cubic_depressed(Q, 3.0, 10.0, sol);
+    verify_cubic_root(3.0, 10.0, sol, 1e-14);
+
+    QuarticTestAccess::solve_cubic_depressed(Q, 3.0, -10.0, sol);
+    verify_cubic_root(3.0, -10.0, sol, 1e-14);
+
+    QuarticTestAccess::solve_cubic_depressed(Q, 0.0, 0.0, sol);
+    CHECK_EQ(sol, 0.0);
+
+    // Cancellation in standard path when Q < 0 and |R| << |Q|^(3/2):
+    // x^3 + 3e20*x + 2e10 = 0 => root ~ -2e10 / 3e20 = -6.666666666666667e-11
+    QuarticTestAccess::solve_cubic_depressed(Q, 3e20, 2e10, sol);
+    verify_cubic_root(3e20, 2e10, sol, 1e-14);
+    CHECK_NEAR(sol / (-2e10 / 3e20), 1.0, 1e-14);
+  }
+
+  // Overflow-safe path (handle_inf): triggered via |Q| > maxf3 or |R| > maxf2, AND directly
+  {
+    double sol = 0.0;
+    // R == 0, b <= 0 (sqrt(-b)) and b > 0 (sol = 0)
+    QuarticTestAccess::solve_cubic_depressed(Q, -1e120, 0.0, sol);
+    CHECK_NEAR(sol / 1e60, 1.0, 1e-14);
+
+    QuarticTestAccess::solve_cubic_depressed(Q, 1e120, 0.0, sol);
+    CHECK_EQ(sol, 0.0);
+
+    // |Q| < |R|, KK < 0 (3 real roots, theta < pi/2 and theta >= pi/2)
+    // Need Q > 0, Q < |R| < Q^(3/2): e.g., Q = 1e110 => b = -3e110, R = +-1e150 => c = +-2e150
+    QuarticTestAccess::solve_cubic_depressed(Q, -3e110, 2e150, sol);
+    CHECK(std::isfinite(sol));
+    CHECK_NEAR(sol / (-std::sqrt(3e110)), 1.0, 1e-12);
+
+    QuarticTestAccess::solve_cubic_depressed(Q, -3e110, -2e150, sol);
+    CHECK(std::isfinite(sol));
+    CHECK_NEAR(sol / std::sqrt(3e110), 1.0, 1e-12);
+
+    // |Q| < |R|, KK >= 0 (1 real root): e.g., b = -3e10, c = 2e160 (|R| > maxf2)
+    QuarticTestAccess::solve_cubic_depressed(Q, -3e10, 2e160, sol);
+    CHECK(std::isfinite(sol));
+    CHECK_NEAR(sol / (-std::cbrt(2e160)), 1.0, 1e-14);
+
+    // |Q| >= |R|, Q > 0 (KK < 0): b = -3e110, c = 2e105 (R/Q^(3/2) ~ 1e-60, so +-sqrt(3e110) are equally dominant)
+    QuarticTestAccess::solve_cubic_depressed(Q, -3e110, 2e105, sol);
+    CHECK(std::isfinite(sol));
+    CHECK_NEAR(std::abs(sol) / std::sqrt(3e110), 1.0, 1e-14);
+
+    // |Q| >= |R|, Q < 0 (KK >= 0): b = 3e110, c = 2e105
+    QuarticTestAccess::solve_cubic_depressed(Q, 3e110, 2e105, sol);
+    CHECK(std::isfinite(sol));
+    // For x^3 + b*x + c = 0 with huge positive b >> c^(2/3), real root ~ -c/b
+    CHECK_NEAR(sol / (-2e105 / 3e110), 1.0, 1e-12);
+
+    // Direct handle_inf with A == 0 edge case (tiny R, b=0, c=0 handled above; also check maxf2/maxf3 positive)
+    CHECK_LT(0.0, maxf2);
+    CHECK_LT(0.0, maxf3);
+  }
+}
+
+#ifdef FAST_MATH
+// ============================================================================
+// 5. Bug Detection: FAST_MATH theta = 1.0 instead of 0.0 when rq3 > 1.0
+//    (quartic.hpp:467-468 and 707-708)
+// ============================================================================
+TEST_CASE("bug_fast_math_rq3_clamping") {
+  quartic<double> Q;
+  // Find a (b, c) pair where R2 < Q3 (or KK < 0) yet rq3 > 1.0 due to rounding,
+  // and verify that every boundary cubic near R = +sqrt(Q^3) solves accurately!
+  double b = -3.0;  // Q = 1.0 -> try many Q values where sqrt(Q^3) rounds down
+  int hit_count = 0;
+  for (int k = 1; k <= 500; ++k) {
+    double Qval = 1.0 + k * 0.00731;
+    double bval = -3.0 * Qval;
+    double Q3 = Qval * Qval * Qval;
+    double R = std::sqrt(Q3);
+    // Step down 1..3 ULPs from R until R^2 < Q3
+    for (int u = 0; u < 5; ++u) {
+      double Rtry = std::nextafter(R, 0.0);
+      R = Rtry;
+      if (R * R < Q3 && (R / std::sqrt(Q3)) >= 1.0) {
+        hit_count++;
+      }
+      double sol = 0.0;
+      QuarticTestAccess::solve_cubic_depressed(Q, bval, 2.0 * R, sol);
+      // Dominant root of x^3 - 3*Q*x + 2*Q^(3/2) = (x - sqrt(Q))^2 (x + 2*sqrt(Q)) is -2*sqrt(Q)
+      double expected = -2.0 * std::sqrt(Qval);
+      CHECK_NEAR(sol / expected, 1.0, 1e-6);
+
+      // Also scan negative R = -sqrt(Q^3) to cover rq3 < -1.0 clamping (theta = pi)
+      double sol_neg = 0.0;
+      QuarticTestAccess::solve_cubic_depressed(Q, bval, -2.0 * R, sol_neg);
+      CHECK_NEAR(sol_neg / (-expected), 1.0, 1e-6);
+    }
+  }
+  // Also scan handle_inf where (R / abs(Q)) / sqrt(Q) > 1.0 or < -1.0 while KK < 0
+  for (int k = 1; k <= 500; ++k) {
+    double Qval = 1e110 * (1.0 + k * 0.00731);
+    double bval = -3.0 * Qval;
+    double sqrtQ = std::sqrt(Qval);
+    double R = Qval * sqrtQ;
+    for (int u = 0; u < 5; ++u) {
+      double Rtry = R * (1.0 + (u - 2) * 1e-16);
+      double sol = 0.0;
+      QuarticTestAccess::solve_cubic_handle_inf(Q, bval, 2.0 * Rtry, sol);
+      double expected = -2.0 * sqrtQ;
+      CHECK_NEAR(sol / expected, 1.0, 1e-6);
+
+      double sol_neg = 0.0;
+      QuarticTestAccess::solve_cubic_handle_inf(Q, bval, -2.0 * Rtry, sol_neg);
+      CHECK_NEAR(sol_neg / (-expected), 1.0, 1e-6);
+    }
+  }
+  (void)b;
+  (void)hit_count;
+}
+#endif
+
+// ============================================================================
+// 6. Factorization Cases: Case 2 (d2 > 0), Case 3 (d2 == 0, near 0, d3 > 0),
+//    nsol == 0, and Quadratic Solver Edge Cases
+// ============================================================================
+TEST_CASE("real_factorization_cases_and_edge_branches") {
+  // Exact d2 == 0 with distinct real roots: (x^2 + 2x - 3)(x^2 + 2x - 8)
+  {
+    std::array<cld, 4> roots = {cld(1.0L), cld(-3.0L), cld(2.0L), cld(-4.0L)};
+    auto c = qtest::coeffs_from_real_roots_ld<double>(roots);
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(1), cd(-3), cd(2), cd(-4)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-14);
+  }
+
+  // Exact d2 == 0 with 4 complex roots (biquadratic): (x^2 + 1)(x^2 + 4) = x^4 + 5x^2 + 4
+  {
+    std::array<double, 5> c = {4.0, 0.0, 5.0, 0.0, 1.0};
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(0, 1), cd(0, -1), cd(0, 2), cd(0, -2)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-14);
+  }
+
+  // Identical quadratic factors (nsol == 0 and NR det == 0): (x^2 + 1)^2 = x^4 + 2x^2 + 1
+  {
+    std::array<double, 5> c = {1.0, 0.0, 2.0, 0.0, 1.0};
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(0, 1), cd(0, -1), cd(0, 1), cd(0, -1)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-14);
+  }
+
+  // Perturbed (x^2 + 1)^2 + 1e-14 -> forces Case 3 with d3 > 0 (quartic.hpp:1478-1486 & 1538-1561)
+  {
+    std::array<double, 5> c = {1.0 + 1e-14, 0.0, 2.0, 0.0, 1.0};
+    auto r = solve_real_double(c, true);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 5> cc = {c[0], c[1], c[2], c[3], c[4]};
+    CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-12);
+
+    // x^4 + 2x^2 + 2 with check_always_d20 = true exercises d3 > 0 branch directly
+    std::array<double, 5> c_d3pos = {2.0, 0.0, 2.0, 0.0, 1.0};
+    auto r_d3pos = solve_real_double(c_d3pos, true);
+    CHECK(qtest::all_roots_finite<double>(r_d3pos));
+    std::array<cd, 5> cc_d3pos = {2.0, 0.0, 2.0, 0.0, 1.0};
+    CHECK_LE(qtest::vieta_backward_error<double>(cc_d3pos, r_d3pos), 1e-14);
+
+    // x^4 - x^2 = 0 with check_always_d20 = true exercises oqs_calc_err_d with d == 0
+    std::array<double, 5> c_d0 = {0.0, 0.0, -1.0, 0.0, 1.0};
+    auto r_d0 = solve_real_double(c_d0, true);
+    std::array<cd, 4> ex_d0 = {cd(1), cd(-1), cd(0), cd(0)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r_d0, ex_d0), 1e-15);
+
+    // Direct NR singular Jacobian (det == 0): identical factors (x^2 + 2x + 3)^2 with slight residual
+    quartic<double> Qnr;
+    double aq = 2.0, bq = 3.0, cq = 2.0, dq = 3.0;
+    QuarticTestAccess::nr_abcd(Qnr, 4.0, 10.0, 12.0, 9.0 + 1e-6, aq, bq, cq, dq);
+    CHECK_EQ(aq, 2.0);
+  }
+
+  // Case 2 (d2 > 0): 4 complex roots such as (x^2 + 2x + 5)(x^2 - 2x + 5) = x^4 + 6x^2 + 25
+  // and asymmetric (x^2 + 0.1x + 1)(x^2 - 0.1x + 1.01)
+  {
+    std::array<double, 5> c1 = {25.0, 0.0, 6.0, 0.0, 1.0};
+    auto r1 = solve_real_double(c1);
+    std::array<cd, 4> ex1 = {cd(-1, 2), cd(-1, -2), cd(1, 2), cd(1, -2)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r1, ex1), 1e-14);
+
+    std::array<cld, 4> rs2 = {cld(-0.05L, 1.0L), cld(-0.05L, -1.0L),
+                              cld(0.05L, 1.005L), cld(0.05L, -1.005L)};
+    auto c2 = qtest::coeffs_from_real_roots_ld<double>(rs2);
+    auto r2 = solve_real_double(c2);
+    std::array<cd, 4> ex2 = {cd(-0.05, 1.0), cd(-0.05, -1.0), cd(0.05, 1.005), cd(0.05, -1.005)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r2, ex2), 1e-13);
+  }
+
+  // Test set_check_always_d20(true) and set_fact_d0
+  {
+    quartic<double> Q;
+    Q.set_check_always_d20(true);
+    Q.set_fact_d0(1e-6);
+    pvector<double, 5> c;
+    c << 1e-3, 3.0 / 8.0, 1.0, 1.0, 1.0;
+    Q.set_coeff(c);
+    pvector<cd, 4> r;
+    Q.find_roots(r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 5> cc = {c[0], c[1], c[2], c[3], c[4]};
+    CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-14);
+  }
+
+  // Direct oqs_solve_quadratic branches: diskr>=0 (a>=0, a<0, zmax==0), diskr<0
+  {
+    quartic<double> Q;
+    cd qr[2];
+    QuarticTestAccess::solve_quadratic(Q, 0.0, 0.0, qr);  // zmax == 0
+    CHECK_EQ(qr[0], cd(0.0, 0.0));
+    CHECK_EQ(qr[1], cd(0.0, 0.0));
+
+    QuarticTestAccess::solve_quadratic(Q, 5.0, 6.0, qr);  // a >= 0, diskr > 0 -> -3, -2
+    CHECK_NEAR(qr[0].real(), -3.0, 1e-15);
+    CHECK_NEAR(qr[1].real(), -2.0, 1e-15);
+
+    QuarticTestAccess::solve_quadratic(Q, -5.0, 6.0, qr);  // a < 0, diskr > 0 -> 3, 2
+    CHECK_NEAR(qr[0].real(), 3.0, 1e-15);
+    CHECK_NEAR(qr[1].real(), 2.0, 1e-15);
+
+    QuarticTestAccess::solve_quadratic(Q, 2.0, 5.0, qr);  // diskr < 0 -> -1 +- 2i
+    CHECK_NEAR(qr[0], cd(-1.0, 2.0), 1e-15);
+    CHECK_NEAR(qr[1], cd(-1.0, -2.0), 1e-15);
+  }
+}
+
+// ============================================================================
+// 7. Zero Roots, Non-Monic Leading Coefficient, Degenerate c4 == 0
+// ============================================================================
+TEST_CASE("real_zero_roots_non_monic_and_degenerate") {
+  // Quadruple zero root: x^4 = 0
+  {
+    std::array<double, 5> c = {0.0, 0.0, 0.0, 0.0, 1.0};
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(0), cd(0), cd(0), cd(0)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-15);
+  }
+
+  // Triple zero root: x^4 - 5x^3 = 0
+  {
+    std::array<double, 5> c = {0.0, 0.0, 0.0, -5.0, 1.0};
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(5), cd(0), cd(0), cd(0)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-14);
+  }
+
+  // Double zero root: x^4 - 3x^3 + 2x^2 = 0 -> 0, 0, 1, 2
+  {
+    std::array<double, 5> c = {0.0, 0.0, 2.0, -3.0, 1.0};
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(2), cd(1), cd(0), cd(0)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-14);
+  }
+
+  // Single zero root: x(x-1)(x-2)(x+3) = x^4 - 7x^2 + 6x = 0
+  {
+    std::array<double, 5> c = {0.0, 6.0, -7.0, 0.0, 1.0};
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(0), cd(1), cd(2), cd(-3)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-14);
+  }
+
+  // Non-monic leading coefficients: negative, tiny (1e-100), huge (1e100)
+  for (double lead : {-7.5, 1e-100, 1e100}) {
+    std::array<cld, 4> rs = {cld(1.0L), cld(-2.0L), cld(3.0L, 4.0L), cld(3.0L, -4.0L)};
+    auto c = qtest::coeffs_from_real_roots_ld<double>(rs);
+    for (auto& ci : c) ci *= lead;
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(1), cd(-2), cd(3, 4), cd(3, -4)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-14);
+  }
+
+  // Degenerate c4 == 0: should not crash
+  {
+    quartic<double> Q;
+    pvector<double, 5> c;
+    c << 1.0, 2.0, 3.0, 4.0, 0.0;
+    Q.set_coeff(c);
+    pvector<cd, 4> r;
+    r << cd(0), cd(0), cd(0), cd(0);
+    // Redirect stdout briefly so test output stays clean
+    std::streambuf* old = std::cout.rdbuf();
+    std::ostringstream sink;
+    std::cout.rdbuf(sink.rdbuf());
+    Q.find_roots(r);
+    std::cout.rdbuf(old);
+    CHECK(sink.str().find("not a quartic") != std::string::npos);
+
+    // Dynamic=true degenerate c4 == 0 (real and complex)
+    quartic<double, cd, true> Qdyn;
+    pvector<double, -1> cdyn(5);
+    cdyn << 1.0, 2.0, 3.0, 4.0, 0.0;
+    Qdyn.set_coeff(cdyn);
+    pvector<cd, -1> cdync(5);
+    cdync << cd(1), cd(2), cd(3), cd(4), cd(0);
+    Qdyn.set_coeff(cdync);
+  }
+}
+
+// ============================================================================
+// 8. Public Utility Methods & Template Precision / Dynamic Matrix
+// ============================================================================
+TEST_CASE("real_utilities_and_template_instantiations") {
+  // evalpoly, evaldpoly, evalddpoly (real & complex), show, set_show_digits
+  {
+    quartic<double> Q;
+    pvector<double, 5> c;
+    // P(x) = 2*(x^4 - 10x^3 + 35x^2 - 50x + 24) -> monic roots 1, 2, 3, 4
+    c << 48.0, -100.0, 70.0, -20.0, 2.0;
+    Q.set_coeff(c);
+    Q.set_show_digits(6);
+
+    // P_monic(0) = 24, P'_monic(0) = -50, P''_monic(0) = 70
+    CHECK_NEAR(Q.evalpoly(0.0), 24.0, 1e-14);
+    CHECK_NEAR(Q.evaldpoly(0.0), -50.0, 1e-14);
+    CHECK_NEAR(Q.evalddpoly(0.0), 70.0, 1e-14);
+    CHECK_NEAR(Q.evalpoly(1.0), 0.0, 1e-14);
+
+    // Complex argument overloads
+    CHECK_NEAR(Q.evalpoly(cd(0.0, 1.0)), cd(24.0 - 35.0 + 1.0, -50.0 + 10.0), 1e-13);
+    // P'(i) = 4i^3 - 30i^2 + 70i - 50 = -4i + 30 + 70i - 50 = -20 + 66i
+    CHECK_NEAR(Q.evaldpoly(cd(0.0, 1.0)), cd(-20.0, 66.0), 1e-13);
+    // P''(i) = 12i^2 - 60i + 70 = 58 - 60i
+    CHECK_NEAR(Q.evalddpoly(cd(0.0, 1.0)), cd(58.0, -60.0), 1e-13);
+
+    // Exercise show() and show(str)
+    std::streambuf* old = std::cout.rdbuf();
+    std::ostringstream sink;
+    std::cout.rdbuf(sink.rdbuf());
+    Q.show();
+    Q.show("P(x)=");
+    std::cout.rdbuf(old);
+    CHECK(sink.str().find("x^4") != std::string::npos);
+
+    // Exercise real eval*poly error branch when polynomial is complex
+    pvector<cd, 5> cc;
+    cc << cd(1, 1), cd(0), cd(0), cd(0), cd(1);
+    Q.set_coeff(cc);
+    std::ostringstream sink2;
+    std::cout.rdbuf(sink2.rdbuf());
+    CHECK_EQ(Q.evalpoly(1.0), 0.0);
+    CHECK_EQ(Q.evaldpoly(1.0), 0.0);
+    CHECK_EQ(Q.evalddpoly(1.0), 0.0);
+    std::cout.rdbuf(old);
+    CHECK(sink2.str().find("complex") != std::string::npos);
+  }
+
+  // float precision (static & dynamic)
+  {
+    quartic<float, std::complex<float>, false> Qf;
+    pvector<float, 5> cf;
+    cf << 24.0f, -50.0f, 35.0f, -10.0f, 1.0f;
+    Qf.set_coeff(cf);
+    pvector<std::complex<float>, 4> rf;
+    Qf.find_roots(rf);
+    std::array<std::complex<float>, 4> ex = {1.0f, 2.0f, 3.0f, 4.0f};
+    CHECK_LE(qtest::max_root_rel_error<float>(rf, ex), 1e-5f);
+
+    // Large roots in float to trigger float rescaling (maxf ~ 3.4e38, scalfact ~ 2.6e9)
+    quartic<float, std::complex<float>, true> Qfd;
+    pvector<float, -1> cfd(5);
+    cfd << 1e36f, -1e27f, 1e18f, -1e9f, 1.0f;  // well within float but triggers overflow in cubic
+    Qfd.set_coeff(cfd);
+    pvector<std::complex<float>, -1> rfd(4);
+    Qfd.find_roots(rfd);
+    CHECK(qtest::all_roots_finite<float>(rfd));
+  }
+
+  // long double precision (static & dynamic)
+  {
+    quartic<long double, cld, true> Qld;
+    pvector<long double, -1> cld_v(5);
+    // Case 2 in long double
+    std::array<cld, 4> rs = {cld(2.003L), cld(2.002L), cld(2.001L), cld(2.0L)};
+    auto c = qtest::coeffs_from_real_roots_ld<long double>(rs);
+    cld_v << c[0], c[1], c[2], c[3], c[4];
+    Qld.set_coeff(cld_v);
+    pvector<cld, -1> rld(4);
+    Qld.find_roots(rld);
+    CHECK_LE(qtest::max_root_rel_error<long double>(rld, rs), 1e-8L);
+  }
+}
+
+// ============================================================================
+// 9. Property-Based & Randomized Tests (Samples A-F + Algebraic Invariances)
+// ============================================================================
+TEST_CASE("real_randomized_samples_and_invariances") {
+  std::mt19937_64 rng(20201010ULL);
+  std::uniform_real_distribution<double> u(-0.5, 0.5);
+
+  const int N_PER_SAMPLE = 200;
+  for (int sample = 0; sample < 6; ++sample) {
+    for (int t = 0; t < N_PER_SAMPLE; ++t) {
+      std::array<double, 5> c;
+      std::array<cd, 4> expected;
+      bool has_exact = (sample < 5);
+
+      if (sample == 0) {  // A: 4 small real
+        std::array<cld, 4> rs = {cld(u(rng)), cld(u(rng)), cld(u(rng)), cld(u(rng))};
+        c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        for (int i = 0; i < 4; ++i) expected[i] = cd(double(rs[i].real()), 0.0);
+      } else if (sample == 1) {  // B: 2 small real, 2 small complex
+        double x = u(rng), y = u(rng);
+        std::array<cld, 4> rs = {cld(u(rng)), cld(u(rng)), cld(x, y), cld(x, -y)};
+        c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        for (int i = 0; i < 4; ++i) expected[i] = cd(double(rs[i].real()), double(rs[i].imag()));
+      } else if (sample == 2) {  // C: 4 small complex
+        double x1 = u(rng), y1 = u(rng), x2 = u(rng), y2 = u(rng);
+        std::array<cld, 4> rs = {cld(x1, y1), cld(x1, -y1), cld(x2, y2), cld(x2, -y2)};
+        c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        for (int i = 0; i < 4; ++i) expected[i] = cd(double(rs[i].real()), double(rs[i].imag()));
+      } else if (sample == 3) {  // D: 2 small real, 2 large complex (1e6)
+        double x = u(rng) * 1e6, y = u(rng) * 1e6;
+        std::array<cld, 4> rs = {cld(u(rng)), cld(u(rng)), cld(x, y), cld(x, -y)};
+        c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        for (int i = 0; i < 4; ++i) expected[i] = cd(double(rs[i].real()), double(rs[i].imag()));
+      } else if (sample == 4) {  // E: 4 large complex (1e6)
+        double x1 = u(rng) * 1e6, y1 = u(rng) * 1e6;
+        double x2 = u(rng) * 1e6, y2 = u(rng) * 1e6;
+        std::array<cld, 4> rs = {cld(x1, y1), cld(x1, -y1), cld(x2, y2), cld(x2, -y2)};
+        c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        for (int i = 0; i < 4; ++i) expected[i] = cd(double(rs[i].real()), double(rs[i].imag()));
+      } else {  // F: random coefficients
+        c = {u(rng), u(rng), u(rng), u(rng), 1.0};
+      }
+
+      auto r = solve_real_double(c);
+      CHECK(qtest::all_roots_finite<double>(r));
+
+      std::array<cd, 5> cc = {c[0], c[1], c[2], c[3], c[4]};
+      double berr = qtest::vieta_backward_error<double>(cc, r);
+      CHECK_LE(berr, 1e-10);
+
+      // Conjugate symmetry check: sum of imaginary parts of all roots must be ~0
+      double sum_im = r[0].imag() + r[1].imag() + r[2].imag() + r[3].imag();
+      double max_mag = std::max({std::abs(r[0]), std::abs(r[1]), std::abs(r[2]), std::abs(r[3]), 1.0});
+      CHECK_LE(std::abs(sum_im) / max_mag, 1e-12);
+
+      if (has_exact) {
+        double ferr = qtest::max_root_rel_error<double>(r, expected);
+        // Allow relaxed bound for randomly colliding near-multiple roots
+        CHECK_LE(ferr, 1e-4);
+      }
+    }
+  }
+
+  // Algebraic invariances: negation P(-x), scaling P(kx), reciprocal x^4 P(1/x)
+  for (int t = 0; t < 50; ++t) {
+    std::array<double, 5> c = {u(rng) + 1.5, u(rng), u(rng), u(rng), 1.0};  // d != 0
+    auto r = solve_real_double(c);
+
+    // Negation: P(-x) = x^4 - a x^3 + b x^2 - c x + d has roots -r_i
+    std::array<double, 5> c_neg = {c[0], -c[1], c[2], -c[3], c[4]};
+    auto r_neg = solve_real_double(c_neg);
+    std::array<cd, 4> ex_neg = {-r[0], -r[1], -r[2], -r[3]};
+    CHECK_LE(qtest::max_root_rel_error<double>(r_neg, ex_neg), 1e-11);
+
+    // Scaling: roots of k^4 x^4 + k^3 a x^3 + ... + d = 0 are r_i / k
+    double k = 7.0;
+    std::array<double, 5> c_scl = {c[0], c[1] * k, c[2] * k * k, c[3] * k * k * k,
+                                   c[4] * k * k * k * k};
+    auto r_scl = solve_real_double(c_scl);
+    std::array<cd, 4> ex_scl = {r[0] / k, r[1] / k, r[2] / k, r[3] / k};
+    CHECK_LE(qtest::max_root_rel_error<double>(r_scl, ex_scl), 1e-11);
+
+    // Reciprocal: d x^4 + c x^3 + b x^2 + a x + 1 = 0 has roots 1/r_i
+    std::array<double, 5> c_rec = {c[4], c[3], c[2], c[1], c[0]};
+    auto r_rec = solve_real_double(c_rec);
+    std::array<cd, 4> ex_rec = {1.0 / r[0], 1.0 / r[1], 1.0 / r[2], 1.0 / r[3]};
+    CHECK_LE(qtest::max_root_rel_error<double>(r_rec, ex_rec), 1e-11);
+  }
+}
+
+int main(int argc, char** argv) {
+  return qtest::run_all(argc, argv);
+}
