@@ -1,0 +1,145 @@
+#ifndef QUARTIC_BATCH_OMP_HPP
+#define QUARTIC_BATCH_OMP_HPP
+
+#include "./quartic_batch.hpp"
+
+#include <cstddef>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+namespace oqs_batch_omp_detail {
+
+template <class Fn>
+inline void dispatch_chunks(std::size_t N, std::size_t min_chunk, Fn&& fn) noexcept
+{
+  if (N == 0)
+    return;
+
+#ifdef _OPENMP
+  const std::size_t eff_min =
+      (min_chunk < std::size_t(8)) ? std::size_t(8) : ((min_chunk + std::size_t(7)) & ~std::size_t(7));
+
+  if (N / std::size_t(2) >= eff_min)
+    {
+      const int max_threads = omp_get_max_threads();
+      if (max_threads > 1)
+        {
+          const std::size_t max_by_chunk = N / eff_min;
+          const std::size_t workers =
+              (static_cast<std::size_t>(max_threads) < max_by_chunk)
+                  ? static_cast<std::size_t>(max_threads)
+                  : max_by_chunk;
+          const std::size_t raw_chunk = (N + workers - std::size_t(1)) / workers;
+          const std::size_t chunk = (raw_chunk + std::size_t(7)) & ~std::size_t(7);
+          const int num_chunks = static_cast<int>((N + chunk - std::size_t(1)) / chunk);
+
+          if (num_chunks > 1)
+            {
+#pragma omp parallel for schedule(static, 1) num_threads(num_chunks)
+              for (int t = 0; t < num_chunks; ++t)
+                {
+                  const std::size_t start = static_cast<std::size_t>(t) * chunk;
+                  const std::size_t rem = N - start;
+                  const std::size_t count = (rem < chunk) ? rem : chunk;
+                  fn(start, count);
+                }
+              return;
+            }
+        }
+    }
+#else
+  (void)min_chunk;
+#endif
+
+  fn(std::size_t(0), N);
+}
+
+} // namespace oqs_batch_omp_detail
+
+// ============================================================================
+// Opt-in OpenMP Parallel Batch Solvers (O8d)
+// ============================================================================
+
+inline void solve_batch_double_omp(std::size_t N,
+                                   const double* a, const double* b,
+                                   const double* c, const double* d,
+                                   double* re0, double* re1, double* re2, double* re3,
+                                   double* im0, double* im1, double* im2, double* im3,
+                                   std::size_t min_chunk = 4096) noexcept
+{
+  oqs_batch_omp_detail::dispatch_chunks(N, min_chunk, [=](std::size_t start, std::size_t count) noexcept {
+    solve_batch_double(count,
+                       a + start, b + start, c + start, d + start,
+                       re0 + start, re1 + start, re2 + start, re3 + start,
+                       im0 + start, im1 + start, im2 + start, im3 + start);
+  });
+}
+
+inline void solve_batch_double_omp(std::size_t N,
+                                   const double* a, const double* b,
+                                   const double* c, const double* d,
+                                   double* const re[4], double* const im[4],
+                                   std::size_t min_chunk = 4096) noexcept
+{
+  solve_batch_double_omp(N, a, b, c, d,
+                         re[0], re[1], re[2], re[3],
+                         im[0], im[1], im[2], im[3],
+                         min_chunk);
+}
+
+inline void solve_batch_real_double_omp(std::size_t N,
+                                        const double* a, const double* b,
+                                        const double* c, const double* d,
+                                        double* r0, double* r1, double* r2, double* r3,
+                                        int* nreal,
+                                        std::size_t min_chunk = 4096) noexcept
+{
+  oqs_batch_omp_detail::dispatch_chunks(N, min_chunk, [=](std::size_t start, std::size_t count) noexcept {
+    solve_batch_real_double(count,
+                            a + start, b + start, c + start, d + start,
+                            r0 + start, r1 + start, r2 + start, r3 + start,
+                            nreal + start);
+  });
+}
+
+inline void solve_batch_real_double_omp(std::size_t N,
+                                        const double* a, const double* b,
+                                        const double* c, const double* d,
+                                        double* const r[4], int* nreal,
+                                        std::size_t min_chunk = 4096) noexcept
+{
+  solve_batch_real_double_omp(N, a, b, c, d,
+                              r[0], r[1], r[2], r[3],
+                              nreal, min_chunk);
+}
+
+inline void solve_batch_float_omp(std::size_t N,
+                                  const float* a, const float* b,
+                                  const float* c, const float* d,
+                                  float* re0, float* re1, float* re2, float* re3,
+                                  float* im0, float* im1, float* im2, float* im3,
+                                  std::size_t min_chunk = 8192) noexcept
+{
+  oqs_batch_omp_detail::dispatch_chunks(N, min_chunk, [=](std::size_t start, std::size_t count) noexcept {
+    solve_batch_float(count,
+                      a + start, b + start, c + start, d + start,
+                      re0 + start, re1 + start, re2 + start, re3 + start,
+                      im0 + start, im1 + start, im2 + start, im3 + start);
+  });
+}
+
+inline void solve_batch_float_omp(std::size_t N,
+                                  const float* a, const float* b,
+                                  const float* c, const float* d,
+                                  float* const re[4], float* const im[4],
+                                  std::size_t min_chunk = 8192) noexcept
+{
+  solve_batch_float_omp(N, a, b, c, d,
+                        re[0], re[1], re[2], re[3],
+                        im[0], im[1], im[2], im[3],
+                        min_chunk);
+}
+
+#endif // QUARTIC_BATCH_OMP_HPP

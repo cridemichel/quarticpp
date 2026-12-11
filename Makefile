@@ -1,5 +1,5 @@
 BREWINST=.brew_packages_installed_
-NO_BREW_GOALS := quartic test test_fastmath bench coverage clean
+NO_BREW_GOALS := quartic test test_fastmath test_omp bench coverage clean
 ifeq ($(filter $(MAKECMDGOALS),$(NO_BREW_GOALS)),)
 ifeq ("$(wildcard $(BREWINST))","")
 ifeq ($(shell command -v brew 2> /dev/null),)
@@ -76,7 +76,7 @@ endif
 LIBS=$(HBLIBS) 
 CXXFLAGS= -Wall -Wno-pessimizing-move -std=c++17 -O3 
 CXXFLAGSMP=$(CXXFLAGS) $(HBHDRS)
-HEADERS=./quartic.hpp ./pvector.hpp ./quartic_batch.hpp
+HEADERS=./quartic.hpp ./pvector.hpp ./quartic_batch.hpp ./quartic_batch_omp.hpp
 LDFLAGS=-lm $(LIBS) 
 all: quartic quartic_mp quartic_cmplx accuracytest statanalysis
 
@@ -96,9 +96,8 @@ statanalysis: statanalysis.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGSMP) $(LDFLAGS) -o statanalysis statanalysis.cpp  
 
 TEST_DEPS = $(HEADERS) tests/test_framework.hpp tests/test_datasets.hpp tests/test_contracts.hpp
-TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector tests/test_fast_math_kernels tests/test_quartic_batch
 
-# Auto-detect host AVX2/FMA support under -march=native for portable coverage
+# Auto-detect host AVX2/FMA and OpenMP support for portable testing and coverage
 ifeq ($(findstring sh,$(SHELL)),)
   DEVNULL := NUL
 else
@@ -107,6 +106,13 @@ endif
 NATIVE_MACROS := $(shell $(CXX) -dM -E -march=native -x c++ $(DEVNULL) 2>$(DEVNULL))
 HAS_NATIVE_AVX2 ?= $(if $(findstring __AVX2__,$(NATIVE_MACROS)),1,0)
 HAS_NATIVE_FMA  ?= $(if $(findstring __FMA__,$(NATIVE_MACROS)),1,0)
+OPENMP_MACROS := $(shell $(CXX) -fopenmp -dM -E -x c++ $(DEVNULL) 2>$(DEVNULL))
+HAS_OPENMP      ?= $(if $(findstring _OPENMP,$(OPENMP_MACROS)),1,0)
+
+TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector tests/test_fast_math_kernels tests/test_quartic_batch
+ifeq ($(HAS_OPENMP),1)
+  TEST_BINS += tests/test_quartic_batch_omp
+endif
 
 COV_FLAGS = -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage
 COV_GCNO = tests/cov_real-test_quartic_real.gcno \
@@ -120,6 +126,9 @@ ifeq ($(HAS_NATIVE_FMA),1)
 endif
 ifeq ($(HAS_NATIVE_AVX2),1)
   COV_GCNO += tests/cov_batch_avx2-test_quartic_batch.gcno
+  COV_BATCH_AVX2_FLAGS = -march=native $(if $(filter 1,$(HAS_OPENMP)),-fopenmp,)
+else ifeq ($(HAS_OPENMP),1)
+  COV_GCNO += tests/cov_batch_omp-test_quartic_batch.gcno
 endif
 
 tests/test_quartic_real: tests/test_quartic_real.cpp $(TEST_DEPS)
@@ -137,6 +146,9 @@ tests/test_fast_math_kernels: tests/test_fast_math_kernels.cpp $(TEST_DEPS)
 tests/test_quartic_batch: tests/test_quartic_batch.cpp $(TEST_DEPS)
 	$(CXX) $(CXXFLAGS) -Wextra -o $@ $<
 
+tests/test_quartic_batch_omp: tests/test_quartic_batch.cpp $(TEST_DEPS)
+	$(CXX) $(CXXFLAGS) -Wextra -fopenmp -o $@ $<
+
 tests/test_quartic_real_fastmath: tests/test_quartic_real.cpp $(TEST_DEPS)
 	$(CXX) $(CXXFLAGS) -Wextra -DFAST_MATH -o $@ $<
 
@@ -149,6 +161,12 @@ test: $(TEST_BINS)
 	./tests/test_pvector
 	./tests/test_fast_math_kernels
 	./tests/test_quartic_batch
+ifeq ($(HAS_OPENMP),1)
+	./tests/test_quartic_batch_omp
+endif
+
+test_omp: tests/test_quartic_batch_omp
+	./tests/test_quartic_batch_omp
 
 test_fastmath: tests/test_quartic_real_fastmath
 	./tests/test_quartic_real_fastmath
@@ -175,14 +193,17 @@ ifeq ($(HAS_NATIVE_FMA),1)
 	./tests/cov_fast_math_nat
 endif
 ifeq ($(HAS_NATIVE_AVX2),1)
-	$(CXX) $(COV_FLAGS) -march=native -o tests/cov_batch_avx2 tests/test_quartic_batch.cpp
+	$(CXX) $(COV_FLAGS) $(COV_BATCH_AVX2_FLAGS) -o tests/cov_batch_avx2 tests/test_quartic_batch.cpp
 	./tests/cov_batch_avx2
+else ifeq ($(HAS_OPENMP),1)
+	$(CXX) $(COV_FLAGS) -fopenmp -o tests/cov_batch_omp tests/test_quartic_batch.cpp
+	./tests/cov_batch_omp
 endif
 	gcov -b -c $(COV_GCNO)
 
 clean:
 	rm -f quartic quartic_mp quartic_cmplx accuracytest statanalysis *.o $(BREWINST) \
-	      $(TEST_BINS) tests/test_quartic_real_fastmath tests/bench_regression tests/cov_* \
+	      $(TEST_BINS) tests/test_quartic_batch_omp tests/test_quartic_real_fastmath tests/bench_regression tests/cov_* \
 	      *.exe tests/*.exe *.gcda *.gcno *.gcov tests/*.gcda tests/*.gcno tests/*.gcov
 
-.PHONY: all test test_fastmath bench coverage clean
+.PHONY: all test test_fastmath test_omp bench coverage clean
