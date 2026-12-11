@@ -18,3 +18,14 @@ quartic_cmplx
 timingtest
 .brew_packages_installed_
 .cache/*
+*.exe
+*.gcda
+*.gcno
+*.gcov
+tests/test_quartic_real
+tests/test_quartic_cmplx
+tests/test_pvector
+tests/test_fast_math_kernels
+tests/test_quartic_real_fastmath
+tests/bench_regression
+tests/cov_*

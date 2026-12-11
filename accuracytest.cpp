@@ -150,7 +150,7 @@ int main(int argc, char** argv)
     }
   if (caso <= 0 || caso > 24)
     {
-      printf("caso must be between 1 and 20\n");
+      printf("caso must be between 1 and 24\n");
       exit(-1);
     }
   x1c=x2c=x3c=x4c=0.0;
@@ -351,7 +351,7 @@ int main(int argc, char** argv)
   else
     {
       csolREF[0]=csolREF[1]=csolREF[2]=csolREF[3]=0.0;
-      csolREF[0]=csolREF[1]=csolREF[2]=csolREF[3]=0.0;
+      csolREFmp[0]=csolREFmp[1]=csolREFmp[2]=csolREFmp[3]=0.0;
     }
   cout << "(" << c[4] << ")*x^4+(" << c[3] << ")*x^3+(" << c[2] << ")*x^2+(" << c[1] << ")*x+(" << c[0]<< ")==0\n";
 
@@ -390,5 +390,5 @@ int main(int argc, char** argv)
 
  
 
-  exit(-1);
+  return 0;
 } 

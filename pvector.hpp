@@ -19,6 +19,7 @@ void wrap_sgemv(char ta, float *Y, const float *A, const float *X, int n, float 
 #endif
 #include<complex>
 #include<cmath>
+#include<random>
 
 #ifdef VEC_LAZY_EVAL
 // possible types of operation that can be made lazy
@@ -216,7 +217,11 @@ public:
   void deallocate()
     {
       if (v!=nullptr)
-        delete [] v;
+        {
+          delete [] v;
+          v = nullptr;
+          N = 0;
+        }
     }
   void resize(int NN)
     {
@@ -318,7 +323,18 @@ public:
       // empty body
     }
   pvector<ntype,NT>() = default;
-  pvector<ntype,NT>(ntype a, ntype b=0, ntype c=0, ntype d=0)
+  explicit pvector<ntype,NT>(ntype a)
+    {
+      if (N >= 1)
+        v[0]=a;
+      if (N>=2)
+        v[1]=0;
+      if (N>=3)
+        v[2]=0;
+      if (N>=4)
+        v[3]=0;
+    }
+  pvector<ntype,NT>(ntype a, ntype b, ntype c=0, ntype d=0)
     {
       if (N >= 1)
         v[0]=a;
@@ -336,7 +352,7 @@ public:
     {
       int i;
       for (i=0; i < N; i++)
-	v[i] += op.get_v[i];
+	v[i] += op.get_v(i);
       return *this;
     }
 
@@ -346,7 +362,7 @@ public:
     {
       int i;
       for (i=0; i < N; i++)
-	v[i] -= op.get_v[i];
+	v[i] -= op.get_v(i);
       return *this;
     }
   // assignment operator triggers evaluation of lazy expression
@@ -363,7 +379,8 @@ public:
 	v[i] = op.get_v(i);
     }
   inline ntype get_v(int i) const {return v[i];}
-  inline ntype get_vptr() const {return v;}
+  inline ntype* get_vptr() {return v;}
+  inline const ntype* get_vptr() const {return v;}
   inline int get_N() const {return N;}
 #endif
 #if 0
@@ -606,16 +623,18 @@ public:
       return sqrt((*this).dot(*this));
     }
   // cross product
-  inline pvector<ntype,NT> cross(const pvector<ntype,NT>& v1)
+  inline pvector<ntype,NT> cross(const pvector<ntype,NT>& v1) const
     {
-      static pvector<ntype,NT> v2;
+      pvector<ntype,NT> v2;
+      if constexpr (NT < 0)
+        v2.allocate(N);
       v2.v[0] = v[1]*v1.v[2] - v[2]*v1.v[1];
       v2.v[1] = v[2]*v1.v[0] - v[0]*v1.v[2];
       v2.v[2] = v[0]*v1.v[1] - v[1]*v1.v[0];
       return v2;
     }
   //^ = cross product 
-  inline pvector<ntype,NT> operator ^(const pvector<ntype,NT> &vv)
+  inline pvector<ntype,NT> operator ^(const pvector<ntype,NT> &vv) const
     {
       return (*this).cross(vv);
     }
@@ -624,7 +643,7 @@ public:
       return vv.norm();
     }
   //* dot product
-  inline ntype operator *(const pvector<ntype,NT> &vv)
+  inline ntype operator *(const pvector<ntype,NT> &vv) const
     {
       return (*this).dot(vv);
     }
@@ -684,7 +703,9 @@ public:
       }
   ntype ranf(void)
     {
-      return drand48();
+      static thread_local std::mt19937_64 rng(4242);
+      static thread_local std::uniform_real_distribution<double> dist(0.0, 1.0);
+      return static_cast<ntype>(dist(rng));
     }
   void random_box(void)
     {
@@ -699,7 +720,7 @@ public:
         }
       else if (N == 2)
         {
-          ntype theta=ranf()*2.0*M_PI;
+          ntype theta=ranf()*ntype(2.0)*acos(ntype(-1.0));
           v[0] = cos(theta);
           v[1] = sin(theta);
         }
@@ -710,8 +731,8 @@ public:
           while (xisq >= 1.0)
             {
               //cout << "RAND - orient\nRAND - orient\n";
-              xi1  = 1.0 - 2.0*drand48();
-              xi2  = 1.0 - 2.0*drand48();
+              xi1  = 1.0 - 2.0*ranf();
+              xi2  = 1.0 - 2.0*ranf();
               xisq = xi1 * xi1 + xi2 * xi2;
               //cout << setprecision(20) << "xisq=" << xisq << "\n";
             }
@@ -953,7 +974,7 @@ inline operator*(pvector<ntype,NT> const& lhs, const ntype& rhs)
 }
 // vector divided by scalar 
   template <typename ntype,int NT>
-typename std::conditional<(NT<=vecpars::NLAZY&&NT>0),pvector<ntype,NT>,AnOpV<ntype,NT, VOpTypes::VecDivScal, pvector<ntype,NT>, ntype>>::type
+typename std::conditional<(NT<=vecpars::NLAZY&&NT>=0),pvector<ntype,NT>,AnOpV<ntype,NT, VOpTypes::VecDivScal, pvector<ntype,NT>, ntype>>::type
 inline operator /(pvector<ntype,NT> const& lhs, const ntype& rhs) 
 {
   if constexpr (NT <= vecpars::NLAZY && NT >= 0)
