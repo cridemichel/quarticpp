@@ -104,7 +104,12 @@ OQS_ALWAYS_INLINE T diff_of_products(T a, T b, T c, T d) noexcept
     }
   else
     {
-      return a * b - c * d;
+      // Separate statements prevent Clang's default -ffp-contract=on from
+      // asymmetrically contracting a*b - c*d into fma(a, b, -(c*d)), which
+      // would violate exact zero cancellation when (a, b) == (c, d).
+      const T ab = a * b;
+      const T cd = c * d;
+      return ab - cd;
     }
 }
 
@@ -121,7 +126,9 @@ OQS_ALWAYS_INLINE T sum_of_products(T a, T b, T c, T d) noexcept
     }
   else
     {
-      return a * b + c * d;
+      const T ab = a * b;
+      const T cd = c * d;
+      return ab + cd;
     }
 }
 
@@ -130,15 +137,13 @@ OQS_ALWAYS_INLINE T sum_of_products(T a, T b, T c, T d) noexcept
 template <class T>
 OQS_ALWAYS_INLINE T fma_prod_residual(T a, T b, T c) noexcept
 {
+  const T p = a * b;
+  if (p == c)
+    return T(0);
   if constexpr (has_hw_fma_v<T>)
-    {
-      const T p = a * b;
-      return (p == c) ? T(0) : std::fma(a, b, -c);
-    }
+    return std::fma(a, b, -c);
   else
-    {
-      return a * b - c;
-    }
+    return p - c;
 }
 
 // Hardware-FMA (x + a*b + y) - s: fuses a*b with (x + y - s) when HW FMA is enabled,
