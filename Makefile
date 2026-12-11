@@ -96,7 +96,7 @@ statanalysis: statanalysis.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGSMP) $(LDFLAGS) -o statanalysis statanalysis.cpp  
 
 TEST_DEPS = $(HEADERS) tests/test_framework.hpp
-TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector
+TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector tests/test_fast_math_kernels
 
 tests/test_quartic_real: tests/test_quartic_real.cpp $(TEST_DEPS)
 	$(CXX) $(CXXFLAGS) -Wextra -o $@ $<
@@ -105,6 +105,9 @@ tests/test_quartic_cmplx: tests/test_quartic_cmplx.cpp $(TEST_DEPS)
 	$(CXX) $(CXXFLAGS) -Wextra -o $@ $<
 
 tests/test_pvector: tests/test_pvector.cpp $(TEST_DEPS)
+	$(CXX) $(CXXFLAGS) -Wextra -o $@ $<
+
+tests/test_fast_math_kernels: tests/test_fast_math_kernels.cpp $(TEST_DEPS)
 	$(CXX) $(CXXFLAGS) -Wextra -o $@ $<
 
 tests/test_quartic_real_fastmath: tests/test_quartic_real.cpp $(TEST_DEPS)
@@ -117,6 +120,7 @@ test: $(TEST_BINS)
 	./tests/test_quartic_real
 	./tests/test_quartic_cmplx
 	./tests/test_pvector
+	./tests/test_fast_math_kernels
 
 test_fastmath: tests/test_quartic_real_fastmath
 	./tests/test_quartic_real_fastmath
@@ -124,17 +128,19 @@ test_fastmath: tests/test_quartic_real_fastmath
 bench: tests/bench_regression
 	./tests/bench_regression
 
-coverage: $(TEST_DEPS) tests/test_quartic_real.cpp tests/test_quartic_cmplx.cpp tests/test_pvector.cpp
+coverage: $(TEST_DEPS) tests/test_quartic_real.cpp tests/test_quartic_cmplx.cpp tests/test_pvector.cpp tests/test_fast_math_kernels.cpp
 	rm -f *.gcda *.gcno *.gcov tests/*.gcda tests/*.gcno tests/*.gcov
 	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -o tests/cov_real tests/test_quartic_real.cpp
 	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -DFAST_MATH -o tests/cov_real_fm tests/test_quartic_real.cpp
 	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -o tests/cov_cmplx tests/test_quartic_cmplx.cpp
 	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -o tests/cov_pvec tests/test_pvector.cpp
+	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -o tests/cov_fast_math tests/test_fast_math_kernels.cpp
 	./tests/cov_real
 	./tests/cov_real_fm
 	./tests/cov_cmplx
 	./tests/cov_pvec
-	gcov -b -c tests/cov_real-test_quartic_real.gcno tests/cov_real_fm-test_quartic_real.gcno tests/cov_cmplx-test_quartic_cmplx.gcno tests/cov_pvec-test_pvector.gcno
+	./tests/cov_fast_math
+	gcov -b -c tests/cov_real-test_quartic_real.gcno tests/cov_real_fm-test_quartic_real.gcno tests/cov_cmplx-test_quartic_cmplx.gcno tests/cov_pvec-test_pvector.gcno tests/cov_fast_math-test_fast_math_kernels.gcno
 
 clean:
 	rm -f quartic quartic_mp quartic_cmplx accuracytest statanalysis *.o $(BREWINST) \

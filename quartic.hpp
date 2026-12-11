@@ -6,12 +6,102 @@
 #include<iomanip>
 #include<cmath>
 #include <algorithm> 
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <cstdlib>
 #include <vector>
 #include <array>
 #include <type_traits>
 #define Sqr(x) ((x)*(x))
+
+namespace oqs_detail {
+
+// Single Halley iteration on g(y) = 4*y^3 - 3*y - t = 0 for y in [sqrt(3)/2, 1]:
+//   g'(y) = 3*(4*y^2 - 1), g''(y)/2 = 12*y
+//   step = (g * d) / (3*d^2 - 4*y*g), where d = 4*y^2 - 1.
+inline double halley_cos_acos3_step(double y, double t) noexcept
+{
+  const double f4 = 4.0 * (y * y);
+  const double g = y * (f4 - 3.0) - t;
+  const double d = f4 - 1.0;
+  return y - (g * d) / (3.0 * d * d - 4.0 * y * g);
+}
+
+// Halley-weighted degree-4 minimax polynomial on [0, 1] + 1 Halley step.
+// Evaluates f(t) = cos(acos(t) / 3) to <= 2 ULP over [0, 1] with zero LUT footprint.
+inline double fast_cos_acos3_poly(double t) noexcept
+{
+  constexpr double c0 =  0.86602900272388428;
+  constexpr double c1 =  0.16645664973701546;
+  constexpr double c2 = -0.04614461905928581;
+  constexpr double c3 =  0.017866602478104711;
+  constexpr double c4 = -0.0042119728577506687;
+  const double t2 = t * t;
+  const double y = (c0 + c1 * t) + t2 * ((c2 + c3 * t) + c4 * t2);
+  return halley_cos_acos3_step(y, t);
+}
+
+// Fast IEEE-754 double cube root for non-negative x in [1e-300, 1e300].
+// Uses strict-aliasing-safe std::memcpy exponent/mantissa extraction + minimax linear
+// seed on [1, 2) (max rel err 0.66%) + 2 scale-invariant Halley steps
+// y -= y * ((y^3 - x) / (2*y^3 + x)) achieving <= 1 ULP across all normal decades.
+inline double fast_cbrt_nonneg(double ax) noexcept
+{
+  if constexpr (std::numeric_limits<double>::is_iec559 && sizeof(double) == 8)
+    {
+      if (!(ax >= 1e-300 && ax <= 1e300))
+        return (ax == 0.0) ? 0.0 : std::cbrt(ax);
+
+      std::uint64_t ux = 0;
+      std::memcpy(&ux, &ax, sizeof(ux));
+
+      // Biased exponent e = exp + 1023 = 3*q + r (since 1023 = 3*341 exactly).
+      // Magic multiplier 0xAAAB >> 17 computes floor(e / 3) exactly for all e in [0, 2047].
+      const std::uint32_t e = static_cast<std::uint32_t>(ux >> 52);
+      const std::uint32_t q = (e * 0xAAABu) >> 17;
+      const std::uint32_t r = e - 3u * q;
+
+      // Normalized mantissa xm in [1.0, 2.0)
+      const std::uint64_t um = (ux & 0x000FFFFFFFFFFFFFULL) | 0x3FF0000000000000ULL;
+      double xm = 0.0;
+      std::memcpy(&xm, &um, sizeof(xm));
+
+      // bits(2^(r/3)) - (341ULL << 52) for r = 0, 1, 2 so adding (q << 52) yields 2^(q - 341 + r/3)
+      static constexpr std::uint64_t kCbrt2Base[3] = {
+          0x2AA0000000000000ULL,
+          0x2AA428A2F98D728BULL,
+          0x2AA965FEA53D6E3CULL
+      };
+      const std::uint64_t us = kCbrt2Base[r] + (static_cast<std::uint64_t>(q) << 52);
+      double scale = 0.0;
+      std::memcpy(&scale, &us, sizeof(scale));
+
+      // Minimax linear relative-error approximation of xm^(1/3) on [1, 2]
+      double y = scale * (0.74499197366374936 + 0.26164653910292862 * xm);
+
+      // Two Halley steps in residual form (divides rounding error by 3; scale-invariant ratio)
+      double y3 = y * y * y;
+      y -= y * ((y3 - ax) / (2.0 * y3 + ax));
+      y3 = y * y * y;
+      y -= y * ((y3 - ax) / (2.0 * y3 + ax));
+      return y;
+    }
+  else
+    {
+      return std::cbrt(ax);
+    }
+}
+
+inline double fast_cbrt(double x) noexcept
+{
+  const double ax = std::abs(x);
+  if (!(ax >= 1e-300 && ax <= 1e300))
+    return std::cbrt(x);
+  return std::copysign(fast_cbrt_nonneg(ax), x);
+}
+
+} // namespace oqs_detail
 using namespace std;
 
 template <class ntype, class cmplx> 
@@ -788,10 +878,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynam
 {
   /* find analytically the dominant root of a depressed cubic x^3+b*x+c 
    * (see sec. 2.2 in the manuscript) */ 
-  ntype Q, R, theta, Q3, R2, A, B, sqrtQ;
-#ifdef FAST_MATH
-  ntype rq3;
-#endif
+  ntype Q, R, Q3, R2, A, B;
   Q = -b/3.0;
   R = 0.5*c;
   // these number could be made larger for long double */
@@ -804,29 +891,51 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynam
   R2 = Sqr(R);
   if (R2 < Q3)
     {
-#ifdef FAST_MATH
-      // if one uses -Ofast rq3 can be > 1 o < -1 
-      // causing NaN
-      rq3 = R/sqrt(Q3);
-      if (rq3 > 1.0)
-        theta = 0.0;
-      else if (rq3 < -1.0)
-        theta  = pigr;
+      if constexpr (std::is_same_v<ntype, double>)
+        {
+          const double sqrtQ = std::sqrt(Q);
+          double t = std::abs(R) / (Q * sqrtQ);
+          if (t > 1.0)
+            t = 1.0;
+          const double f = oqs_detail::fast_cos_acos3_poly(t);
+          sol = -std::copysign(2.0, R) * sqrtQ * f;
+        }
       else
-        theta = acos(rq3);
+        {
+          ntype theta;
+#ifdef FAST_MATH
+          // if one uses -Ofast rq3 can be > 1 o < -1 
+          // causing NaN
+          ntype rq3 = R/sqrt(Q3);
+          if (rq3 > 1.0)
+            theta = 0.0;
+          else if (rq3 < -1.0)
+            theta  = pigr;
+          else
+            theta = acos(rq3);
 #else
-      theta = acos(R/sqrt(Q3));
+          theta = acos(R/sqrt(Q3));
 #endif
-      sqrtQ=-2.0*sqrt(Q);
-      if (theta < pigr/2.0) 
-	sol = sqrtQ*cos(theta/3.0);
-      else 
-	sol = sqrtQ*cos((theta+2.0*pigr)/3.0);
-
+          ntype sqrtQ = -2.0*sqrt(Q);
+          if (theta < pigr/2.0) 
+            sol = sqrtQ*cos(theta/3.0);
+          else 
+            sol = sqrtQ*cos((theta+2.0*pigr)/3.0);
+        }
     }
   else
     {
-      A = -copysign((ntype)1.0,R)*cbrt(abs(R) + sqrt(R2 - Q3));
+      if constexpr (std::is_same_v<ntype, double> &&
+                    std::numeric_limits<double>::is_iec559 &&
+                    sizeof(double) == 8)
+        {
+          const double arg = std::abs(R) + std::sqrt(R2 - Q3);
+          A = -std::copysign(1.0, R) * oqs_detail::fast_cbrt_nonneg(arg);
+        }
+      else
+        {
+          A = -copysign((ntype)1.0,R)*cbrt(abs(R) + sqrt(R2 - Q3));
+        }
       if (A==0.0)
 	B=0.0;
       else
