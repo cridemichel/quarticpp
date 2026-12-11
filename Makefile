@@ -1,5 +1,6 @@
 BREWINST=.brew_packages_installed_
-NO_BREW_GOALS := quartic test test_fastmath test_omp test_headers test_werror bench coverage clean
+NO_BREW_GOALS := quartic test test_fastmath test_omp test_headers test_werror bench coverage clean python_lib python_test
+PYTHON ?= python
 ifeq ($(findstring sh,$(SHELL)),)
   DEVNULL := NUL
 else
@@ -281,6 +282,13 @@ endif
 clean:
 	rm -f quartic quartic_mp quartic_cmplx accuracytest statanalysis *.o $(BREWINST) \
 	      $(TEST_BINS) tests/test_quartic_batch_omp tests/test_quartic_batch_cmplx_omp tests/test_quartic_batch_warm_omp tests/test_quartic_real_fastmath tests/test_headers_odr tests/bench_regression tests/cov_* \
-	      *.exe tests/*.exe *.gcda *.gcno *.gcov tests/*.gcda tests/*.gcno tests/*.gcov coverage.info coverage_summary.md
+	      *.exe tests/*.exe *.gcda *.gcno *.gcov tests/*.gcda tests/*.gcno tests/*.gcov coverage.info coverage_summary.md \
+	      python/quarticpp/_quarticpp.dll python/quarticpp/_quarticpp.so python/quarticpp/_quarticpp.dylib
 
-.PHONY: all test test_fastmath test_omp test_headers test_werror bench coverage clean
+python_lib: $(HEADERS) python/quarticpp_capi.h python/quarticpp_capi.cpp python/build_lib.py
+	$(PYTHON) python/build_lib.py
+
+python_test: python_lib
+	$(PYTHON) -m pytest -v python/tests/test_quarticpp.py
+
+.PHONY: all test test_fastmath test_omp test_headers test_werror bench coverage clean python_lib python_test

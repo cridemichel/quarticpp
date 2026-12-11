@@ -43,4 +43,7 @@ build/
 coverage.info
 coverage_summary.md
 __pycache__/
+python/quarticpp/_quarticpp.*
+python/**/__pycache__/
+.pytest_cache/
 *.pyc
