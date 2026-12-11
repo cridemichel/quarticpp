@@ -726,6 +726,183 @@ TEST_CASE("real_randomized_samples_and_invariances") {
   }
 }
 
+// ============================================================================
+// 10. O1 Tests: Stateless solve_monic, Lazy eval*poly(cmplx), and set_coeff Fast Paths
+// ============================================================================
+TEST_CASE("o1_solve_monic_stateless_and_overloads") {
+  // Verify statelessness: Q holds P1(x) = (x-1)(x-2)(x-3)(x-4), while solve_monic
+  // solves different quartics (Case 1, Case 2, Case 3, rescaling) without mutating Q.
+  quartic<double> Q;
+  pvector<double, 5> c1;
+  c1 << 24.0, -50.0, 35.0, -10.0, 1.0;
+  Q.set_coeff(c1);
+
+  // Member solve_monic with raw cmplx[4] (Case 1: 4 real roots)
+  {
+    cd r_arr[4];
+    Q.solve_monic(-10.0, 35.0, -50.0, 24.0, r_arr);
+    pvector<cd, 4> rp;
+    for (int i = 0; i < 4; ++i) rp[i] = r_arr[i];
+    std::array<cd, 4> ex = {cd(1), cd(2), cd(3), cd(4)};
+    CHECK_LE(qtest::max_root_rel_error<double>(rp, ex), 1e-14);
+  }
+
+  // Member solve_monic with pvector<cd, 4> (Case 2: 4 complex roots)
+  {
+    pvector<cd, 4> rp;
+    Q.solve_monic(0.0, 6.0, 0.0, 25.0, rp);
+    std::array<cd, 4> ex = {cd(-1, 2), cd(-1, -2), cd(1, 2), cd(1, -2)};
+    CHECK_LE(qtest::max_root_rel_error<double>(rp, ex), 1e-14);
+  }
+
+  // Member solve_monic on Case 3 (d2 ~ 0, Table 1 Case 23) and Case 22 (rescaling)
+  {
+    cd r23[4];
+    Q.solve_monic(1.0, 1.0, 3.0 / 8.0, 1e-3, r23);
+    pvector<cd, 4> rp23;
+    for (int i = 0; i < 4; ++i) rp23[i] = r23[i];
+    std::array<cd, 4> ref23 = {
+        cd(-0.25, 0.828350341238939),
+        cd(-0.25, -0.828350341238939),
+        cd(-0.4973141480600485, 0.0),
+        cd(-0.00268585193995149, 0.0)
+    };
+    CHECK_LE(qtest::max_root_rel_error<double>(rp23, ref23), 1e-13);
+
+    std::array<cld, 4> rs22 = {cld(1e154L), cld(1e152L), cld(10.0L), cld(1.0L)};
+    auto c22 = qtest::coeffs_from_real_roots_ld<double>(rs22);
+    pvector<cd, 4> rp22;
+    Q.solve_monic(c22[3], c22[2], c22[1], c22[0], rp22);
+    std::array<cd, 4> ex22 = {cd(1e154), cd(1e152), cd(10.0), cd(1.0)};
+    CHECK(qtest::all_roots_finite<double>(rp22));
+    CHECK_LE(qtest::max_root_rel_error<double>(rp22, ex22), 1e-14);
+  }
+
+  // Verify Q's internal state was NOT mutated by any solve_monic calls
+  CHECK_EQ(QuarticTestAccess::get_is_cmplx(Q), 0);
+  CHECK_EQ(QuarticTestAccess::get_coeff(Q, 0), 24.0);
+  CHECK_EQ(QuarticTestAccess::get_cmon(Q, 0), 24.0);
+  CHECK_NEAR(Q.evalpoly(1.0), 0.0, 1e-14);
+  {
+    pvector<cd, 4> r_orig;
+    Q.find_roots(r_orig);
+    std::array<cd, 4> ex = {cd(1), cd(2), cd(3), cd(4)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r_orig, ex), 1e-14);
+  }
+
+  // Free solve_monic overloads (raw array + pvector, float + double + long double)
+  {
+    cd r_free[4];
+    solve_monic(-10.0, 35.0, -50.0, 24.0, r_free);
+    pvector<cd, 4> rp;
+    for (int i = 0; i < 4; ++i) rp[i] = r_free[i];
+    std::array<cd, 4> ex = {cd(1), cd(2), cd(3), cd(4)};
+    CHECK_LE(qtest::max_root_rel_error<double>(rp, ex), 1e-14);
+
+    pvector<cd, 4> rp_free;
+    solve_monic(0.0, 5.0, 0.0, 4.0, rp_free);
+    std::array<cd, 4> ex_biq = {cd(0, 1), cd(0, -1), cd(0, 2), cd(0, -2)};
+    CHECK_LE(qtest::max_root_rel_error<double>(rp_free, ex_biq), 1e-14);
+
+    std::complex<float> rf_arr[4];
+    solve_monic(-10.0f, 35.0f, -50.0f, 24.0f, rf_arr);
+    pvector<std::complex<float>, 4> rfp;
+    for (int i = 0; i < 4; ++i) rfp[i] = rf_arr[i];
+    std::array<std::complex<float>, 4> exf = {1.0f, 2.0f, 3.0f, 4.0f};
+    CHECK_LE(qtest::max_root_rel_error<float>(rfp, exf), 1e-5f);
+
+    pvector<cld, -1> rld_dyn(4);
+    solve_monic(-10.0L, 35.0L, -50.0L, 24.0L, rld_dyn);
+    std::array<cld, 4> exld = {cld(1.0L), cld(2.0L), cld(3.0L), cld(4.0L)};
+    CHECK_LE(qtest::max_root_rel_error<long double>(rld_dyn, exld), 1e-16L);
+
+    // Dynamic quartic member solve_monic
+    quartic<double, cd, true> Qdyn;
+    pvector<cd, -1> rdyn(4);
+    Qdyn.solve_monic(-10.0, 35.0, -50.0, 24.0, rdyn);
+    CHECK_LE(qtest::max_root_rel_error<double>(rdyn, ex), 1e-14);
+  }
+}
+
+TEST_CASE("o1_lazy_cmonc_eval_and_non_monic_extremes") {
+  // Verify set_coeff(real) does NOT write cmonc, and eval*poly(cmplx) computes
+  // accurately on demand from cmon even after a previous complex set_coeff.
+  auto check_lazy = [](auto& Q, auto make_real_v, auto make_cmplx_v) {
+    // 1. Populate cmonc with distinct sentinel complex coefficients
+    auto vc = make_cmplx_v(cd(100.0, 7.0), cd(200.0, -3.0), cd(300.0, 5.0), cd(400.0, -9.0), cd(1.0, 0.0));
+    Q.set_coeff(vc);
+    CHECK_EQ(QuarticTestAccess::get_is_cmplx(Q), 1);
+    CHECK_EQ(QuarticTestAccess::get_cmonc(Q, 0), cd(100.0, 7.0));
+    CHECK_EQ(QuarticTestAccess::get_cmonc(Q, 3), cd(400.0, -9.0));
+
+    // 2. Now set a real non-monic polynomial: 3 * (x^4 - 10x^3 + 35x^2 - 50x + 24)
+    auto vr = make_real_v(72.0, -150.0, 105.0, -30.0, 3.0);
+    Q.set_coeff(vr);
+    CHECK_EQ(QuarticTestAccess::get_is_cmplx(Q), 0);
+
+    // cmonc MUST remain untouched by set_coeff(real)
+    CHECK_EQ(QuarticTestAccess::get_cmonc(Q, 0), cd(100.0, 7.0));
+    CHECK_EQ(QuarticTestAccess::get_cmonc(Q, 3), cd(400.0, -9.0));
+
+    // eval*poly(cmplx) MUST use cmon and evaluate the real polynomial at z = i
+    // P_monic(i)   = 1 - 10i^3 + 35i^2 - 50i + 24 = (1 - 35 + 24) + (10 - 50)i = -10 - 40i
+    // P'_monic(i)  = 4i^3 - 30i^2 + 70i - 50 = (30 - 50) + (70 - 4)i = -20 + 66i
+    // P''_monic(i) = 12i^2 - 60i + 70 = 58 - 60i
+    CHECK_NEAR(Q.evalpoly(cd(0.0, 1.0)), cd(-10.0, -40.0), 1e-13);
+    CHECK_NEAR(Q.evaldpoly(cd(0.0, 1.0)), cd(-20.0, 66.0), 1e-13);
+    CHECK_NEAR(Q.evalddpoly(cd(0.0, 1.0)), cd(58.0, -60.0), 1e-13);
+
+    // Also evaluate at a root (2 + 0i) -> P(2) = 0
+    CHECK_NEAR(Q.evalpoly(cd(2.0, 0.0)), cd(0.0, 0.0), 1e-13);
+
+    // 3. Switch back to complex and verify eval*poly(cmplx) uses cmonc again
+    auto vc2 = make_cmplx_v(cd(2.0, 4.0), cd(0.0, 0.0), cd(0.0, 0.0), cd(0.0, 0.0), cd(2.0, 0.0));
+    Q.set_coeff(vc2);
+    CHECK_EQ(QuarticTestAccess::get_is_cmplx(Q), 1);
+    // Monic is x^4 + (1 + 2i): at z = 0, P(0) = 1 + 2i, P'(1) = 4, P''(1) = 12
+    CHECK_NEAR(Q.evalpoly(cd(0.0, 0.0)), cd(1.0, 2.0), 1e-14);
+    CHECK_NEAR(Q.evaldpoly(cd(1.0, 0.0)), cd(4.0, 0.0), 1e-14);
+    CHECK_NEAR(Q.evalddpoly(cd(1.0, 0.0)), cd(12.0, 0.0), 1e-14);
+  };
+
+  quartic<double, cd, false> Qsta;
+  check_lazy(
+      Qsta,
+      [](double c0, double c1, double c2, double c3, double c4) {
+        pvector<double, 5> v;
+        v << c0, c1, c2, c3, c4;
+        return v;
+      },
+      [](cd c0, cd c1, cd c2, cd c3, cd c4) {
+        pvector<cd, 5> v;
+        v << c0, c1, c2, c3, c4;
+        return v;
+      });
+
+  quartic<double, cd, true> Qdyn;
+  check_lazy(
+      Qdyn,
+      [](double c0, double c1, double c2, double c3, double c4) {
+        pvector<double, -1> v(5);
+        v << c0, c1, c2, c3, c4;
+        return v;
+      },
+      [](cd c0, cd c1, cd c2, cd c3, cd c4) {
+        pvector<cd, -1> v(5);
+        v << c0, c1, c2, c3, c4;
+        return v;
+      });
+
+  // Extreme non-monic leading coefficients (including subnormal where 1/c4 overflows to inf)
+  for (double lead : {1e-310, 1e305, -3.7}) {
+    std::array<double, 5> c = {24.0 * lead, -50.0 * lead, 35.0 * lead, -10.0 * lead, lead};
+    auto r = solve_real_double(c);
+    std::array<cd, 4> ex = {cd(1), cd(2), cd(3), cd(4)};
+    CHECK(qtest::all_roots_finite<double>(r));
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-12);
+  }
+}
+
 int main(int argc, char** argv) {
   return qtest::run_all(argc, argv);
 }

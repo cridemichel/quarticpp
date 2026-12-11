@@ -231,6 +231,22 @@ struct QuarticTestAccess {
   static T get_maxf3(const Q& q) {
     return q.maxf3;
   }
+  template <class Q>
+  static int get_is_cmplx(const Q& q) {
+    return q.is_cmplx;
+  }
+  template <class Q>
+  static auto get_coeff(const Q& q, int idx) {
+    return q.coeff.v[idx];
+  }
+  template <class Q>
+  static auto get_cmon(const Q& q, int idx) {
+    return q.cmon.v[idx];
+  }
+  template <class Q>
+  static auto get_cmonc(const Q& q, int idx) {
+    return q.cmonc.v[idx];
+  }
 };
 
 #define QTEST_CONCAT_IMPL(x, y) x##y

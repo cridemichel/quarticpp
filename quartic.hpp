@@ -10,13 +10,14 @@
 #include <cstdlib>
 #include <vector>
 #include <array>
+#include <type_traits>
 #define Sqr(x) ((x)*(x))
 using namespace std;
 
 template <class ntype, class cmplx> 
 class quartic_base_static 
 {
-  const int n=4;
+  static constexpr int n=4;
 public:
   constexpr static int dynamic = false;
   pvector<ntype, 5> coeff;
@@ -25,29 +26,63 @@ public:
   pvector<cmplx, 5> cmonc;
   int is_cmplx;
 
-  void set_coeff(pvector<ntype,5> v)
+  inline void set_coeff(const pvector<ntype,5>& v)
     {
       is_cmplx = 0;
-      coeff = v;
-      if (coeff[n] == ntype(0.0))
+      for (int i=0; i <= n; ++i)
+        coeff.v[i] = v.v[i];
+      if (coeff.v[n] == ntype(0.0))
         return;
-      cmon[n] = 1.0;
-      cmonc[n] = 1.0;
-      for (int i=n-1; i >=0; i--)
+      cmon.v[n] = ntype(1.0);
+      if (coeff.v[n] == ntype(1.0))
         {
-          cmon[i] = coeff[i]/coeff[n];
-          cmonc[i] = cmon[i];
+          for (int i=0; i < n; ++i)
+            cmon.v[i] = coeff.v[i];
+        }
+      else
+        {
+          const ntype inv_c4 = ntype(1.0) / coeff.v[n];
+          if (isinf(inv_c4) || inv_c4 == ntype(0.0))
+            {
+              for (int i=0; i < n; ++i)
+                cmon.v[i] = coeff.v[i] / coeff.v[n];
+            }
+          else
+            {
+              for (int i=0; i < n; ++i)
+                cmon.v[i] = coeff.v[i] * inv_c4;
+            }
         }
     }
-  void set_coeff(pvector<cmplx,5> v)
+  inline void set_coeff(const pvector<cmplx,5>& v)
     {
       is_cmplx = 1;
-      coeffc = v;
-      if (coeffc[n] == cmplx(0.0))
+      for (int i=0; i <= n; ++i)
+        coeffc.v[i] = v.v[i];
+      if (coeffc.v[n] == cmplx(0.0))
         return;
-      cmonc[n] = 1.0;
-      for (int i=n-1; i >=0; i--)
-        cmonc[i] = coeffc[i]/coeffc[n];
+      cmonc.v[n] = cmplx(1.0);
+      if (coeffc.v[n] == cmplx(1.0))
+        {
+          for (int i=0; i < n; ++i)
+            cmonc.v[i] = coeffc.v[i];
+        }
+      else
+        {
+          const cmplx inv_c4 = cmplx(1.0) / coeffc.v[n];
+          if (isinf(inv_c4.real()) || isinf(inv_c4.imag()) ||
+              isnan(inv_c4.real()) || isnan(inv_c4.imag()) ||
+              inv_c4 == cmplx(0.0))
+            {
+              for (int i=0; i < n; ++i)
+                cmonc.v[i] = coeffc.v[i] / coeffc.v[n];
+            }
+          else
+            {
+              for (int i=0; i < n; ++i)
+                cmonc.v[i] = coeffc.v[i] * inv_c4;
+            }
+        }
     }
 
   quartic_base_static()
@@ -58,7 +93,7 @@ public:
 template <class ntype, class cmplx> 
 class quartic_base_dynamic 
 {
-  const int n=4;
+  static constexpr int n=4;
 public:
   constexpr static int dynamic = true;
   pvector<ntype> coeff;
@@ -73,29 +108,63 @@ public:
       cmonc.allocate(5);
       coeffc.allocate(5);
     }
-  void set_coeff(pvector<ntype,-1> v)
+  inline void set_coeff(const pvector<ntype,-1>& v)
     {
       is_cmplx = 0;
-      coeff = v;
-      if (coeff[n] == ntype(0.0))
+      for (int i=0; i <= n; ++i)
+        coeff.v[i] = v.v[i];
+      if (coeff.v[n] == ntype(0.0))
         return;
-      cmon[n] = 1.0;
-      cmonc[n] = 1.0;
-      for (int i=n-1; i >=0; i--)
+      cmon.v[n] = ntype(1.0);
+      if (coeff.v[n] == ntype(1.0))
         {
-          cmon[i] = coeff[i]/coeff[n];
-          cmonc[i] = cmon[i];
+          for (int i=0; i < n; ++i)
+            cmon.v[i] = coeff.v[i];
+        }
+      else
+        {
+          const ntype inv_c4 = ntype(1.0) / coeff.v[n];
+          if (isinf(inv_c4) || inv_c4 == ntype(0.0))
+            {
+              for (int i=0; i < n; ++i)
+                cmon.v[i] = coeff.v[i] / coeff.v[n];
+            }
+          else
+            {
+              for (int i=0; i < n; ++i)
+                cmon.v[i] = coeff.v[i] * inv_c4;
+            }
         }
     }
-  void set_coeff(pvector<cmplx,-1> v)
+  inline void set_coeff(const pvector<cmplx,-1>& v)
     {
       is_cmplx = 1;
-      coeffc = v;
-      if (coeffc[n] == cmplx(0.0))
+      for (int i=0; i <= n; ++i)
+        coeffc.v[i] = v.v[i];
+      if (coeffc.v[n] == cmplx(0.0))
         return;
-      cmonc[n] = 1.0;
-      for (int i=n-1; i >=0; i--)
-        cmonc[i] = coeffc[i]/coeffc[n];
+      cmonc.v[n] = cmplx(1.0);
+      if (coeffc.v[n] == cmplx(1.0))
+        {
+          for (int i=0; i < n; ++i)
+            cmonc.v[i] = coeffc.v[i];
+        }
+      else
+        {
+          const cmplx inv_c4 = cmplx(1.0) / coeffc.v[n];
+          if (isinf(inv_c4.real()) || isinf(inv_c4.imag()) ||
+              isnan(inv_c4.real()) || isnan(inv_c4.imag()) ||
+              inv_c4 == cmplx(0.0))
+            {
+              for (int i=0; i < n; ++i)
+                cmonc.v[i] = coeffc.v[i] / coeffc.v[n];
+            }
+          else
+            {
+              for (int i=0; i < n; ++i)
+                cmonc.v[i] = coeffc.v[i] * inv_c4;
+            }
+        }
     }
 
 
@@ -128,21 +197,21 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
 
   inline void oqs_quartic_solver(roots_vtype& roots);
   inline void oqs_quartic_solver_cmplx(roots_vtype& roots);      
-  inline void oqs_solve_cubic_analytic_depressed_handle_inf(ntype b, ntype c, ntype& sol);
+  inline void oqs_solve_cubic_analytic_depressed_handle_inf(ntype b, ntype c, ntype& sol) const;
   inline void oqs_solve_cubic_analytic_depressed_handle_inf_cmplx(cmplx b, cmplx c, cmplx& sol);
-  inline void oqs_solve_cubic_analytic_depressed(ntype b, ntype c, ntype& sol);
+  inline void oqs_solve_cubic_analytic_depressed(ntype b, ntype c, ntype& sol) const;
   inline void oqs_solve_cubic_analytic_depressed_cmplx(cmplx b, cmplx c, cmplx& sol);
-  inline void oqs_calc_phi0(ntype a, ntype b, ntype c, ntype d, ntype& phi0, int scaled);
+  inline void oqs_calc_phi0(ntype a, ntype b, ntype c, ntype d, ntype& phi0, int scaled) const;
   inline void oqs_calc_phi0_cmplx(cmplx a, cmplx b, cmplx c, cmplx d, cmplx& phi0, int scaled);
-  inline ntype oqs_calc_err_ldlt(ntype b, ntype c, ntype d, ntype d2, ntype l1, ntype l2, ntype l3);
+  inline ntype oqs_calc_err_ldlt(ntype b, ntype c, ntype d, ntype d2, ntype l1, ntype l2, ntype l3) const;
   inline ntype oqs_calc_err_abcd_cmplx(ntype a, ntype b, ntype c, ntype d, 
-                                       cmplx aq, cmplx bq, cmplx cq, cmplx dq);
-  inline ntype oqs_calc_err_d(ntype errmin, ntype d, ntype bq, ntype dq);
-  inline ntype oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d, ntype aq, ntype bq, ntype cq, ntype dq);
-  inline ntype oqs_calc_err_abc(ntype a, ntype b, ntype c, ntype aq, ntype bq, ntype cq, ntype dq); 
+                                       cmplx aq, cmplx bq, cmplx cq, cmplx dq) const;
+  inline ntype oqs_calc_err_d(ntype errmin, ntype d, ntype bq, ntype dq) const;
+  inline ntype oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d, ntype aq, ntype bq, ntype cq, ntype dq) const;
+  inline ntype oqs_calc_err_abc(ntype a, ntype b, ntype c, ntype aq, ntype bq, ntype cq, ntype dq) const; 
   inline void NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmplx d, cmplx& AQ, cmplx& BQ, cmplx& CQ, cmplx& DQ);
-  inline void oqs_NRabcd(ntype a, ntype b, ntype c, ntype d, ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ);
-  inline void oqs_solve_quadratic(ntype a, ntype b, cmplx roots[2]);
+  inline void oqs_NRabcd(ntype a, ntype b, ntype c, ntype d, ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const;
+  inline void oqs_solve_quadratic(ntype a, ntype b, cmplx roots[2]) const;
   ntype oqs_calc_err_ldlt_cmplx(cmplx b, cmplx c, cmplx d, cmplx d2, 
                                 cmplx l1, cmplx l2, cmplx l3)
     {
@@ -235,9 +304,19 @@ public:
     {
       // evaluate polynomail via Horner's formula 
       cmplx bn=cmplx(0.0);
-      for (int i=n; i >= 0; i--)
+      if (is_cmplx == 0)
         {
-          bn = cmonc[i] + bn*x;
+          for (int i=n; i >= 0; i--)
+            {
+              bn = cmplx(cmon[i]) + bn*x;
+            }
+        }
+      else
+        {
+          for (int i=n; i >= 0; i--)
+            {
+              bn = cmonc[i] + bn*x;
+            }
         }
 
       return bn;
@@ -246,9 +325,19 @@ public:
     {
       // evaluate first derivative of polynomial via Horner's formula 
       cmplx bn=cmplx(0.0);
-      for (int i=n-1; i >= 0; i--)
+      if (is_cmplx == 0)
         {
-          bn = cmplx(ntype(i+1))*cmonc[i+1] + bn*x;
+          for (int i=n-1; i >= 0; i--)
+            {
+              bn = cmplx(ntype(i+1)*cmon[i+1]) + bn*x;
+            }
+        }
+      else
+        {
+          for (int i=n-1; i >= 0; i--)
+            {
+              bn = cmplx(ntype(i+1))*cmonc[i+1] + bn*x;
+            }
         }
       return bn;
     }
@@ -258,9 +347,19 @@ public:
       cmplx bn=cmplx(0.0);
       if (n == 1)
         return cmplx(0.0);
-      for (int i=n-2; i >= 0; i--)
+      if (is_cmplx == 0)
         {
-          bn = cmplx(ntype((i+2)*(i+1)))*cmonc[i+2] + bn*x;
+          for (int i=n-2; i >= 0; i--)
+            {
+              bn = cmplx(ntype((i+2)*(i+1))*cmon[i+2]) + bn*x;
+            }
+        }
+      else
+        {
+          for (int i=n-2; i >= 0; i--)
+            {
+              bn = cmplx(ntype((i+2)*(i+1)))*cmonc[i+2] + bn*x;
+            }
         }
       return bn;
     }
@@ -314,6 +413,11 @@ public:
           bn = (i+2)*(i+1)*cmon[i+2] + bn*x;
         }
       return bn;
+    }
+  inline void solve_monic(ntype a, ntype b, ntype c, ntype d, cmplx roots[4]) const;
+  inline void solve_monic(ntype a, ntype b, ntype c, ntype d, roots_vtype& roots) const
+    {
+      solve_monic(a, b, c, d, &roots[0]);
     }
   inline void find_roots(roots_vtype& roots)
     {
@@ -372,7 +476,7 @@ public:
     }
 };
 // quartics with OQS
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynamic>::oqs_solve_cubic_analytic_depressed_handle_inf(ntype b, ntype c, ntype& sol)
+template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynamic>::oqs_solve_cubic_analytic_depressed_handle_inf(ntype b, ntype c, ntype& sol) const
 {
  /* find analytically the dominant root of a depressed cubic x^3+b*x+c 
   * where coefficients b and c are large (see sec. 2.2 in the manuscript) */ 
@@ -657,7 +761,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 }
 
 
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynamic>::oqs_solve_cubic_analytic_depressed(ntype b, ntype c, ntype& sol)
+template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynamic>::oqs_solve_cubic_analytic_depressed(ntype b, ntype c, ntype& sol) const
 {
   /* find analytically the dominant root of a depressed cubic x^3+b*x+c 
    * (see sec. 2.2 in the manuscript) */ 
@@ -825,7 +929,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     }
   phi0 = x;
 }
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dynamic>::oqs_calc_phi0(ntype a, ntype b, ntype c, ntype d, ntype& phi0, int scaled)
+template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dynamic>::oqs_calc_phi0(ntype a, ntype b, ntype c, ntype d, ntype& phi0, int scaled) const
 {
   /* find phi0 as the dominant root of the depressed and shifted cubic 
    * in eq. (64) (see also the discussion in sec. 2.2 of the manuscript) */
@@ -923,7 +1027,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dyn
     }
   phi0 = x;
 }
-template <class ntype, class cmplx, bool dynamic> ntype  quartic<ntype,cmplx, dynamic>::oqs_calc_err_ldlt(ntype b, ntype c, ntype d, ntype d2, ntype l1, ntype l2, ntype l3)
+template <class ntype, class cmplx, bool dynamic> ntype  quartic<ntype,cmplx, dynamic>::oqs_calc_err_ldlt(ntype b, ntype c, ntype d, ntype d2, ntype l1, ntype l2, ntype l3) const
 {
   /* Eq. (21) in the manuscript */
   ntype sum;
@@ -943,7 +1047,7 @@ template <class ntype, class cmplx, bool dynamic> ntype  quartic<ntype,cmplx, dy
 }
 template <class ntype, class cmplx, bool dynamic> 
 ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd_cmplx(ntype a, ntype b,  ntype c, ntype d, cmplx aq, 
-                                                       cmplx bq, cmplx cq, cmplx dq)
+                                                       cmplx bq, cmplx cq, cmplx dq) const
 {
   /* Eq. (53) in the manuscript for complex alpha1 (aq), beta1 (bq), alpha2 (cq) and beta2 (dq) */
   ntype sum;
@@ -953,7 +1057,7 @@ ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd_cmplx(ntype a, ntype b, 
   sum +=(a==0)?abs(aq + cq):abs(((aq + cq) - a)/a);
   return sum;
 }
-template <class ntype, class cmplx, bool dynamic> ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_d(ntype errmin, ntype d, ntype bq, ntype dq)
+template <class ntype, class cmplx, bool dynamic> ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_d(ntype errmin, ntype d, ntype bq, ntype dq) const
 {
   /* Eq. (53) in the manuscript for real alpha1 (aq), beta1 (bq), alpha2 (cq) and beta2 (dq)*/
   ntype sum;
@@ -964,7 +1068,7 @@ template <class ntype, class cmplx, bool dynamic> ntype quartic<ntype, cmplx, dy
   sum += errmin;
   return sum;
 }
-template <class ntype, class cmplx, bool dynamic> ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d, ntype aq, ntype bq, ntype cq, ntype dq)
+template <class ntype, class cmplx, bool dynamic> ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d, ntype aq, ntype bq, ntype cq, ntype dq) const
 {
   /* Eq. (53) in the manuscript for real alpha1 (aq), beta1 (bq), alpha2 (cq) and beta2 (dq)*/
   ntype sum;
@@ -989,7 +1093,7 @@ template <class ntype, class cmplx, bool dynamic> ntype quartic<ntype, cmplx, dy
     sum +=abs(((aq + cq) - a)/a);
   return sum;
 }
-template <class ntype, class cmplx, bool dynamic> ntype  quartic<ntype,cmplx, dynamic>::oqs_calc_err_abc(ntype a, ntype b, ntype c, ntype aq, ntype bq, ntype cq, ntype dq)
+template <class ntype, class cmplx, bool dynamic> ntype  quartic<ntype,cmplx, dynamic>::oqs_calc_err_abc(ntype a, ntype b, ntype c, ntype aq, ntype bq, ntype cq, ntype dq) const
 {
   /* Eq. (40) in the manuscript */
   ntype sum;
@@ -1007,7 +1111,7 @@ template <class ntype, class cmplx, bool dynamic> ntype  quartic<ntype,cmplx, dy
     sum +=abs(((aq + cq) - a)/a);
   return sum;
 }
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::oqs_NRabcd(ntype a, ntype b, ntype c, ntype d, ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ)
+template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::oqs_NRabcd(ntype a, ntype b, ntype c, ntype d, ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const
 {
   /* Newton-Raphson described in sec. 2.3 of the manuscript for complex
    * coefficients a,b,c,d */
@@ -1202,7 +1306,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   DQ=xmin[3];
 }
 
-template <class ntype, class cmplx, bool dynamic> void  quartic<ntype,cmplx, dynamic>::oqs_solve_quadratic(ntype a, ntype b, cmplx roots[2])
+template <class ntype, class cmplx, bool dynamic> void  quartic<ntype,cmplx, dynamic>::oqs_solve_quadratic(ntype a, ntype b, cmplx roots[2]) const
 { 
   ntype div,sqrtd,diskr,zmax,zmin;
   diskr=a*a-4.0*b;   
@@ -1229,35 +1333,23 @@ template <class ntype, class cmplx, bool dynamic> void  quartic<ntype,cmplx, dyn
       roots[1]=cmplx(-a/2.0,-sqrtd/2.0);      
     }   
 }
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::oqs_quartic_solver(roots_vtype& roots)
+template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::solve_monic(ntype a, ntype b, ntype c, ntype d, cmplx roots[4]) const
 {
   /* USAGE:
    *
-   * This method calculates the roots of the quartic equation
+   * Stateless monic solver for the quartic equation
    *
-   * coeff[4]*x^4 + coeff[3]*x^3 + coeff[2]*x^2 + coeff[1]*x + coeff[0] = 0
-   * 
-   * if coeff[4] != 0 
+   * x^4 + a*x^3 + b*x^2 + c*x + d = 0
    *
-   * the four roots will be stored in the complex array roots roots[] 
+   * the four roots will be stored in the complex array roots[0..3]
    *
    * */
-  cmplx acx1, bcx1, ccx1, dcx1,acx,bcx,ccx,dcx,cdiskr,zx1,zx2,zxmax,zxmin, qroots[2];
-  ntype l2m[12], d2m[12], res[12], resmin, bl311, dml3l3, err0=0, err1=0, aq1, bq1, cq1, dq1; 
-  ntype a,b,c,d,phi0,aq,bq,cq,dq,d2,d3,l1,l2,l3, errmin, errv[3], aqv[3], cqv[3],gamma,del2;
+  ntype l2m[3], d2m[3], res[3], resmin, bl311, dml3l3;
+  ntype phi0, aq, bq, cq, dq, d2, l1, l2, l3, errmin, errv[3], aqv[3], cqv[3], gamma, del2;
+  ntype acx_im=0, bcx_im=0;
   int realcase[2], whichcase, k1, k, kmin, nsol;
   ntype rfactsq, rfact=1.0;
 
-  if (coeff[4]==0.0)
-    {
-      cout << "That's not a quartic!\n";
-      return;
-    }
-
-  a=coeff[3]/coeff[4];
-  b=coeff[2]/coeff[4];
-  c=coeff[1]/coeff[4];
-  d=coeff[0]/coeff[4];
   oqs_calc_phi0(a,b,c,d,phi0,0);
   //cout << "phi0=" << phi0 << "\n";
   // simple polynomial rescaling
@@ -1400,10 +1492,8 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     {
       /* Case II eqs. (47)-(50) */
       gamma=sqrt(d2); 
-      acx=cmplx(l1,gamma);  
-      bcx=cmplx(l3,gamma*l2);
-      ccx = conj(acx);
-      dcx = conj(bcx);
+      acx_im = gamma;
+      bcx_im = gamma*l2;
       realcase[0] = 0; 
     }
   else 
@@ -1425,49 +1515,52 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   
   if (check_always_d20 || realcase[0]==-1 || abs(d2) <= fact_d0*(abs(ntype(2.)*b/ntype(3.)) + abs(phi0) + l1*l1))
     {
-      d3 = d - l3*l3;
+      const ntype d3 = d - l3*l3;
+      ntype err0 = 0;
       if (realcase[0]==1)
 	err0 = oqs_calc_err_d(errmin, d, bq, dq);
       else if (realcase[0]==0)
-	err0 = oqs_calc_err_abcd_cmplx(a, b, c, d, acx, bcx, ccx, dcx);
+	{
+	  const cmplx acx(l1, acx_im);
+	  const cmplx bcx(l3, bcx_im);
+	  err0 = oqs_calc_err_abcd_cmplx(a, b, c, d, acx, bcx, conj(acx), conj(bcx));
+	}
       if (d3 <= 0)
 	{
 	  realcase[1] = 1;
-	  aq1 = l1;   
-	  bq1 = l3 + sqrt(-d3);
-	  cq1 = l1;
-	  dq1 = l3 - sqrt(-d3);
+	  const ntype smd3 = sqrt(-d3);
+	  const ntype aq1 = l1;
+	  ntype bq1 = l3 + smd3;
+	  const ntype cq1 = l1;
+	  ntype dq1 = l3 - smd3;
 	  if(abs(dq1) < abs(bq1))  
 	    dq1=d/bq1;                                        
 	  else if(abs(dq1) > abs(bq1))
 	    bq1=d/dq1;                                       
-	  err1 = oqs_calc_err_abcd(a, b, c, d, aq1, bq1, cq1, dq1); /* eq. (53) */
-	}
-      else /* complex */
-	{
-	  realcase[1] = 0;
-	  acx1 = l1;
-	  bcx1 = cmplx(l3,sqrt(d3));
-	  ccx1 = l1;
-	  dcx1 = conj(bcx1);
-	  err1 = oqs_calc_err_abcd_cmplx(a, b, c, d, acx1, bcx1, ccx1, dcx1); 
-	}
-      if (realcase[0]==-1 || err1 < err0)
-	{
-          whichcase=1; // d2 = 0
-	  if (realcase[1]==1)
+	  const ntype err1 = oqs_calc_err_abcd(a, b, c, d, aq1, bq1, cq1, dq1); /* eq. (53) */
+	  if (realcase[0]==-1 || err1 < err0)
 	    {
+	      whichcase=1; // d2 = 0
 	      aq = aq1;
 	      bq = bq1;
 	      cq = cq1;
 	      dq = dq1;
 	    }
-	  else
+	}
+      else /* complex */
+	{
+	  realcase[1] = 0;
+	  const ntype sd3 = sqrt(d3);
+	  const cmplx acx1(l1);
+	  const cmplx bcx1(l3, sd3);
+	  const cmplx ccx1(l1);
+	  const cmplx dcx1 = conj(bcx1);
+	  const ntype err1 = oqs_calc_err_abcd_cmplx(a, b, c, d, acx1, bcx1, ccx1, dcx1);
+	  if (realcase[0]==-1 || err1 < err0)
 	    {
-	      acx = acx1;
-	      bcx = bcx1;
-	      ccx = ccx1;
-	      dcx = dcx1;
+	      whichcase=1; // d2 = 0
+	      acx_im = ntype(0.0);
+	      bcx_im = sd3;
 	    }
 	}
     }
@@ -1477,27 +1570,24 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
        * the coefficient through a Newton-Raphson */
       oqs_NRabcd(a,b,c,d,aq,bq,cq,dq);      
       /* finally calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
-      oqs_solve_quadratic(aq,bq,qroots);
-      roots[0]=qroots[0];
-      roots[1]=qroots[1];        
-      oqs_solve_quadratic(cq,dq,qroots);
-      roots[2]=qroots[0];
-      roots[3]=qroots[1];
+      oqs_solve_quadratic(aq,bq,&roots[0]);
+      oqs_solve_quadratic(cq,dq,&roots[2]);
     }
   else
     {
       /* complex coefficients of p1 and p2 */
       if (whichcase==0) // d2!=0
 	{
-	  cdiskr=acx*acx/((cmplx)4.0)-bcx;               
+	  const cmplx acx(l1, acx_im);
+	  const cmplx bcx(l3, bcx_im);
+	  const cmplx cdiskr=acx*acx/((cmplx)4.0)-bcx;
 	  /* calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
-	  zx1=-acx/((cmplx)2.0)+sqrt(cdiskr);
-	  zx2=-acx/((cmplx)2.0)-sqrt(cdiskr);
-	  if(abs(zx1) > abs(zx2))
-	    zxmax=zx1;
-	  else
-	    zxmax=zx2;
-	  zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : bcx/zxmax;        
+	  const cmplx scdiskr = sqrt(cdiskr);
+	  const cmplx half_acx = -acx/((cmplx)2.0);
+	  const cmplx zx1=half_acx+scdiskr;
+	  const cmplx zx2=half_acx-scdiskr;
+	  const cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
+	  const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : bcx/zxmax;
 	  roots[0]=zxmin;
 	  roots[1]=conj(zxmin);
 	  roots[2]=zxmax;
@@ -1505,23 +1595,21 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	}
       else // d2 ~ 0
 	{
-	  cdiskr=sqrt(acx*acx-cmplx(4.0)*bcx);
-	  zx1 = -cmplx(0.5)*(acx+cdiskr);
-	  zx2 = -cmplx(0.5)*(acx-cdiskr);
-	  if (abs(zx1) > abs(zx2))
-	    zxmax = zx1;
-	  else
-	    zxmax = zx2;
-	  zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : bcx/zxmax;
+	  const cmplx acx(l1);
+	  const cmplx bcx(l3, bcx_im);
+	  const cmplx ccx(l1);
+	  const cmplx dcx = conj(bcx);
+	  cmplx cdiskr=sqrt(acx*acx-cmplx(4.0)*bcx);
+	  cmplx zx1 = -cmplx(0.5)*(acx+cdiskr);
+	  cmplx zx2 = -cmplx(0.5)*(acx-cdiskr);
+	  cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
+	  cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : bcx/zxmax;
 	  roots[0] = zxmax;
 	  roots[1] = zxmin;
 	  cdiskr=sqrt(ccx*ccx-cmplx(4.0)*dcx);
 	  zx1 = -cmplx(0.5)*(ccx+cdiskr);
 	  zx2 = -cmplx(0.5)*(ccx-cdiskr);
-	  if (abs(zx1) > abs(zx2))
-	    zxmax = zx1;
-	  else
-	    zxmax = zx2;
+	  zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
 	  zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : dcx/zxmax;
 	  roots[2]= zxmax;
 	  roots[3]= zxmin;
@@ -1534,6 +1622,27 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
           roots[k] *= rfact;
         }
     }
+}
+template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::oqs_quartic_solver(roots_vtype& roots)
+{
+  /* USAGE:
+   *
+   * This method calculates the roots of the quartic equation
+   *
+   * coeff[4]*x^4 + coeff[3]*x^3 + coeff[2]*x^2 + coeff[1]*x + coeff[0] = 0
+   * 
+   * if coeff[4] != 0 
+   *
+   * the four roots will be stored in the complex array roots roots[] 
+   *
+   * */
+  if (coeff[4]==0.0)
+    {
+      cout << "That's not a quartic!\n";
+      return;
+    }
+
+  solve_monic(cmon[3], cmon[2], cmon[1], cmon[0], &roots[0]);
 }
 template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::oqs_quartic_solver_cmplx(roots_vtype& roots)      
 {
@@ -1548,23 +1657,22 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
    * the four roots will be stored in the complex array roots[] 
    *
    * */
-  cmplx acx1, bcx1, ccx1, dcx1,acx,bcx,cdiskr,zx1,zx2,zxmax,zxmin, ccx, dcx;
-  cmplx l2m[12], d2m[12], bl311, dml3l3; 
-  cmplx a,b,c,d,phi0,d2,d3,l1,l2,l3,acxv[3],ccxv[3],gamma,del2,qroots[2];
-  ntype res[12], resmin, err0, err1;
+  cmplx acx, bcx, ccx, dcx;
+  cmplx l2m[3], d2m[3], bl311, dml3l3; 
+  cmplx a,b,c,d,phi0,d2,l1,l2,l3,acxv[3],ccxv[3],gamma,del2;
+  ntype res[3], resmin;
   ntype errmin, errv[3];
   int k1, k, kmin, nsol;
-  ntype aq, bq, cq, dq;
   ntype rfactsq, rfact=1.0;
   if (coeffc[4]==cmplx(0.0,0.0))
     {
       printf("That's not a quartic!\n");
       return;
     }
-  a=coeffc[3]/coeffc[4];
-  b=coeffc[2]/coeffc[4];
-  c=coeffc[1]/coeffc[4];
-  d=coeffc[0]/coeffc[4];
+  a=cmonc[3];
+  b=cmonc[2];
+  c=cmonc[1];
+  d=cmonc[0];
   oqs_calc_phi0_cmplx(a,b,c,d,phi0,0);
   // simple polynomial rescaling
   if (isnan(phi0.real())||isinf(phi0.real())||
@@ -1698,18 +1806,19 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 
   if (check_always_d20 || abs(d2) <= fact_d0*(abs(cmplx(2.)*b/cmplx(3.)) + abs(phi0) + abs(l1*l1))) 
     {
-      d3 = d - l3*l3;
-      err0 = oqs_calc_err_d_ccmplx(errmin, d, bcx, dcx);
-      acx1 = l1;  
-      bcx1 = l3 + sqrt(-d3);
-      ccx1 = l1;
-      dcx1 = l3 - sqrt(-d3);
+      const cmplx d3 = d - l3*l3;
+      const ntype err0 = oqs_calc_err_d_ccmplx(errmin, d, bcx, dcx);
+      const cmplx smd3 = sqrt(-d3);
+      const cmplx acx1 = l1;  
+      cmplx bcx1 = l3 + smd3;
+      const cmplx ccx1 = l1;
+      cmplx dcx1 = l3 - smd3;
 
       if(abs(dcx1) < abs(bcx1)) 
         dcx1=d/bcx1;                                        
       else if(abs(dcx1) > abs(bcx1))
         bcx1=d/dcx1;                                       
-      err1 = oqs_calc_err_abcd_ccmplx(a, b, c, d, acx1, bcx1, ccx1, dcx1);
+      const ntype err1 = oqs_calc_err_abcd_ccmplx(a, b, c, d, acx1, bcx1, ccx1, dcx1);
       if (d2==cmplx(0) || err1 < err0)
         {
           acx = acx1;
@@ -1721,47 +1830,31 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   if (acx.imag()==0 && bcx.imag()==0 && ccx.imag()==0 && dcx.imag()==0)
     {
       /* if acx, bcx, ccx and dxc are all real do calculations with real numbers... */
-      aq=acx.real();
-      bq=bcx.real();
-      cq=ccx.real();
-      dq=dcx.real();
+      ntype aq=acx.real();
+      ntype bq=bcx.real();
+      ntype cq=ccx.real();
+      ntype dq=dcx.real();
       oqs_NRabcd(a.real(),b.real(),c.real(),d.real(),aq,bq,cq,dq);      
-      oqs_solve_quadratic(aq,bq,qroots);
-      roots[0]=qroots[0];
-      roots[1]=qroots[1];        
-      oqs_solve_quadratic(cq,dq,qroots);
-      roots[2]=qroots[0];
-      roots[3]=qroots[1];
+      oqs_solve_quadratic(aq,bq,&roots[0]);
+      oqs_solve_quadratic(cq,dq,&roots[2]);
     }
   else
     {
       /* first refine the coefficient through a Newton-Raphson */
       NRabcdCCmplx(a,b,c,d,acx,bcx,ccx,dcx);
       /* finally calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
-      cdiskr=sqrt(acx*acx-cmplx(4.0)*bcx);
-      zx1 = -cmplx(0.5)*(acx+cdiskr);
-      zx2 = -cmplx(0.5)*(acx-cdiskr);
-      if (abs(zx1) > abs(zx2))
-        zxmax = zx1;
-      else
-        zxmax = zx2;
-      if (zxmax==cmplx(0))
-        zxmin=0;
-      else
-        zxmin = bcx/zxmax;
+      cmplx cdiskr=sqrt(acx*acx-cmplx(4.0)*bcx);
+      cmplx zx1 = -cmplx(0.5)*(acx+cdiskr);
+      cmplx zx2 = -cmplx(0.5)*(acx-cdiskr);
+      cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
+      cmplx zxmin = (zxmax==cmplx(0)) ? cmplx(0) : bcx/zxmax;
       roots[0] = zxmax;
       roots[1] = zxmin;
       cdiskr=sqrt(ccx*ccx-cmplx(4.0)*dcx);
       zx1 = -cmplx(0.5)*(ccx+cdiskr);
       zx2 = -cmplx(0.5)*(ccx-cdiskr);
-      if (abs(zx1) > abs(zx2))
-        zxmax = zx1;
-      else
-        zxmax = zx2;
-      if (zxmax==cmplx(0))
-        zxmin=0;
-      else
-        zxmin = dcx/zxmax;
+      zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
+      zxmin = (zxmax==cmplx(0)) ? cmplx(0) : dcx/zxmax;
       roots[2]= zxmax;
       roots[3]= zxmin;
     }
@@ -1770,5 +1863,26 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       for (k=0; k < 4; k++)
         roots[k] *= rfact;
     }
+}
+
+template <class ntype, class cmplx = std::complex<ntype>>
+inline void solve_monic(ntype a, ntype b, ntype c, ntype d, cmplx roots[4])
+{
+  if constexpr (std::is_floating_point_v<ntype>)
+    {
+      static const quartic<ntype, cmplx, false> solver;
+      solver.solve_monic(a, b, c, d, roots);
+    }
+  else
+    {
+      const quartic<ntype, cmplx, false> solver;
+      solver.solve_monic(a, b, c, d, roots);
+    }
+}
+
+template <class ntype, class cmplx = std::complex<ntype>, int N = 4>
+inline void solve_monic(ntype a, ntype b, ntype c, ntype d, pvector<cmplx, N>& roots)
+{
+  solve_monic<ntype, cmplx>(a, b, c, d, &roots[0]);
 }
 #endif
