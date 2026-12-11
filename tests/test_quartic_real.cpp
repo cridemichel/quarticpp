@@ -1,4 +1,4 @@
-#include "test_framework.hpp"
+#include "test_contracts.hpp"
 
 #include <random>
 #include <sstream>
@@ -22,96 +22,22 @@ static pvector<cd, 4> solve_real_double(const std::array<double, 5>& c,
 }
 
 // ============================================================================
-// 1. All 24 Benchmark Cases from Table 1 of ACM TOMS Algorithm 1010
+// 1. All 24 Benchmark Cases from Table 1 of ACM TOMS Algorithm 1010 + Shared Contracts
 // ============================================================================
-TEST_CASE("real_table1_cases_1_to_22") {
-  struct CaseSpec {
-    int id;
-    std::array<cld, 4> roots;
-    double max_rel_tol;
-  };
+TEST_CASE("real_table1_and_shared_contracts") {
+  // Run shared Table 1 (1-24 + accuracytest variants 115, 118), edge cases, and
+  // differential oracle contracts across both find_roots and solve_monic.
+  qtest::contracts::ScalarFindRootsDoubleAdapter find_roots_adapter;
+  qtest::contracts::ScalarMonicDoubleAdapter monic_adapter;
+  qtest::contracts::ScalarMonicRealDoubleAdapter real_only_adapter;
 
-  // Tolerances match Table 2 of Article.pdf (with small headroom for cross-platform libm)
-  std::vector<CaseSpec> cases = {
-      {1,  {cld(1e9L), cld(1e6L), cld(1e3L), cld(1.0L)}, 1e-14},
-      {2,  {cld(2.003L), cld(2.002L), cld(2.001L), cld(2.0L)}, 5e-6},
-      {3,  {cld(1e53L), cld(1e50L), cld(1e49L), cld(1e47L)}, 1e-14},
-      {4,  {cld(1e14L), cld(2.0L), cld(1.0L), cld(-1.0L)}, 1e-14},
-      {5,  {cld(-2e7L), cld(1e7L), cld(1.0L), cld(-1.0L)}, 1e-14},
-      {6,  {cld(1e7L), cld(-1e6L), cld(1.0L, 1.0L), cld(1.0L, -1.0L)}, 1e-14},
-      {7,  {cld(-7.0L), cld(-4.0L), cld(-1e6L, 1e5L), cld(-1e6L, -1e5L)}, 1e-14},
-      {8,  {cld(1e8L), cld(11.0L), cld(1e3L, 1.0L), cld(1e3L, -1.0L)}, 1e-14},
-      {9,  {cld(1e7L, 1e6L), cld(1e7L, -1e6L), cld(1.0L, 2.0L), cld(1.0L, -2.0L)}, 1e-14},
-      {10, {cld(1e4L, 3.0L), cld(1e4L, -3.0L), cld(-7.0L, 1e3L), cld(-7.0L, -1e3L)}, 1e-14},
-      {11, {cld(1.001L, 4.998L), cld(1.001L, -4.998L), cld(1.0L, 5.001L), cld(1.0L, -5.001L)}, 1e-12},
-      {12, {cld(1e3L, 3.0L), cld(1e3L, -3.0L), cld(1e3L, 1.0L), cld(1e3L, -1.0L)}, 1e-12},
-      {13, {cld(2.0L, 1e4L), cld(2.0L, -1e4L), cld(1.0L, 1e3L), cld(1.0L, -1e3L)}, 1e-14},
-      {14, {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(1000.0L)}, 1e-12},
-      {15, {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(1e-15L)}, 1e-14},
-      {16, {cld(1.0L, 0.1L), cld(1.0L, -0.1L), cld(1e16L, 1e7L), cld(1e16L, -1e7L)}, 1e-8},
-      {17, {cld(10000.0L), cld(10001.0L), cld(10010.0L), cld(10100.0L)}, 5e-6},
-      {18, {cld(40000.0L, 300.0L), cld(40000.0L, -300.0L), cld(30000.0L, 7000.0L), cld(30000.0L, -7000.0L)}, 1e-13},
-      {19, {cld(1e44L), cld(1e30L), cld(1e30L), cld(1.0L)}, 5e-8},
-      {20, {cld(1e14L), cld(1e7L), cld(1e7L), cld(1.0L)}, 1e-7},
-      {21, {cld(1e15L), cld(1e7L), cld(1e7L), cld(1.0L)}, 1e-14},
-      {22, {cld(1e154L), cld(1e152L), cld(10.0L), cld(1.0L)}, 1e-14},
-      // Variants from accuracytest.cpp (Case 15 with 2^-48, Case 18 with 4e5)
-      {115, {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(std::pow(2.0L, -48))}, 1e-14},
-      {118, {cld(4e5L, 300.0L), cld(4e5L, -300.0L), cld(30000.0L, 7000.0L), cld(30000.0L, -7000.0L)}, 1e-14},
-  };
+  qtest::contracts::run_table1_contract(find_roots_adapter, /*include_variants=*/true);
+  qtest::contracts::run_table1_contract(monic_adapter, /*include_variants=*/true);
+  qtest::contracts::run_edge_cases_contract(monic_adapter);
+  qtest::contracts::run_differential_contract(find_roots_adapter, monic_adapter, 300);
+  qtest::contracts::run_real_only_contract(real_only_adapter, real_only_adapter, 300);
 
-  for (const auto& cs : cases) {
-    auto coeff = qtest::coeffs_from_real_roots_ld<double>(cs.roots);
-    auto r = solve_real_double(coeff);
-    CHECK(qtest::all_roots_finite<double>(r));
-    std::array<cd, 4> expected;
-    for (int i = 0; i < 4; ++i) {
-      expected[i] = cd(static_cast<double>(cs.roots[i].real()),
-                       static_cast<double>(cs.roots[i].imag()));
-    }
-    double err = qtest::max_root_rel_error<double>(r, expected);
-    if (err > cs.max_rel_tol) {
-      std::cerr << "  Table 1 Case " << cs.id << " max rel err = " << err
-                << " > tol " << cs.max_rel_tol << "\n";
-    }
-    CHECK_LE(err, cs.max_rel_tol);
-    // Also verify Vieta backward error is near machine precision for non-overflowing cases
-    if (cs.id != 22) {
-      std::array<cd, 5> cc = {coeff[0], coeff[1], coeff[2], coeff[3], coeff[4]};
-      CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-12);
-    }
-  }
-}
-
-TEST_CASE("real_table1_cases_23_and_24_and_extra_regressions") {
-  // Case 23: a=1, b=1, c=3/8, d=1e-3 (d2 ~ 0)
-  {
-    std::array<double, 5> c23 = {1e-3, 3.0 / 8.0, 1.0, 1.0, 1.0};
-    auto r = solve_real_double(c23);
-    CHECK(qtest::all_roots_finite<double>(r));
-    // Reference roots from Table 3 of Article.pdf
-    std::array<cd, 4> ref23 = {
-        cd(-0.25, 0.828350341238939),
-        cd(-0.25, -0.828350341238939),
-        cd(-0.4973141480600485, 0.0),
-        cd(-0.00268585193995149, 0.0)
-    };
-    double err = qtest::max_root_rel_error<double>(r, ref23);
-    CHECK_LE(err, 1e-13);
-  }
-
-  // Case 24: widely spread coefficients with S = 1e30 -> roots -S, S, 1, 1/S
-  {
-    double S = 1e30;
-    std::array<double, 5> c24 = {-S, S * S + S, 1.0 / S - S * S, -(1.0 + 1.0 / S), 1.0};
-    auto r = solve_real_double(c24);
-    CHECK(qtest::all_roots_finite<double>(r));
-    std::array<cd, 4> ref24 = {cd(-S, 0.0), cd(S, 0.0), cd(1.0, 0.0), cd(1.0 / S, 0.0)};
-    double err = qtest::max_root_rel_error<double>(r, ref24);
-    CHECK_LE(err, 1e-14);
-  }
-
-  // GitHub regression polynomials commented in quartic.cpp (biquadratic / d2=0 cases)
+  // GitHub regression polynomials commented in quartic.cpp (non-monic biquadratic / d2=0 cases)
   {
     std::array<double, 5> cg1 = {10147.0, 0.0, -30266.0, 0.0, -40413.0};
     auto r1 = solve_real_double(cg1);

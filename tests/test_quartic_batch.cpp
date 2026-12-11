@@ -1,4 +1,4 @@
-#include "test_framework.hpp"
+#include "test_contracts.hpp"
 #include "../quartic_batch.hpp"
 
 #include <chrono>
@@ -60,121 +60,29 @@ struct BatchBuffers {
   }
 };
 
-struct Table1Case {
-  int id;
-  std::array<double, 4> monic;  // a, b, c, d for x^4 + a x^3 + b x^2 + c x + d
-  std::array<cd, 4> expected;
-  double max_rel_tol;
-  bool check_vieta;
+struct BatchDoubleAdapter {
+  void solve_many(std::size_t n,
+                  const double* a, const double* b, const double* c, const double* d,
+                  double* re0, double* re1, double* re2, double* re3,
+                  double* im0, double* im1, double* im2, double* im3) const {
+    solve_batch_double(n, a, b, c, d, re0, re1, re2, re3, im0, im1, im2, im3);
+  }
 };
-
-static std::vector<Table1Case> build_table1_24_cases() {
-  struct RootSpec {
-    int id;
-    std::array<cld, 4> roots;
-    double tol;
-    bool vieta;
-  };
-  std::vector<RootSpec> specs = {
-      {1,  {cld(1e9L), cld(1e6L), cld(1e3L), cld(1.0L)}, 1e-14, true},
-      {2,  {cld(2.003L), cld(2.002L), cld(2.001L), cld(2.0L)}, 5e-6, true},
-      {3,  {cld(1e53L), cld(1e50L), cld(1e49L), cld(1e47L)}, 1e-14, true},
-      {4,  {cld(1e14L), cld(2.0L), cld(1.0L), cld(-1.0L)}, 1e-14, true},
-      {5,  {cld(-2e7L), cld(1e7L), cld(1.0L), cld(-1.0L)}, 1e-14, true},
-      {6,  {cld(1e7L), cld(-1e6L), cld(1.0L, 1.0L), cld(1.0L, -1.0L)}, 1e-14, true},
-      {7,  {cld(-7.0L), cld(-4.0L), cld(-1e6L, 1e5L), cld(-1e6L, -1e5L)}, 1e-14, true},
-      {8,  {cld(1e8L), cld(11.0L), cld(1e3L, 1.0L), cld(1e3L, -1.0L)}, 1e-14, true},
-      {9,  {cld(1e7L, 1e6L), cld(1e7L, -1e6L), cld(1.0L, 2.0L), cld(1.0L, -2.0L)}, 1e-14, true},
-      {10, {cld(1e4L, 3.0L), cld(1e4L, -3.0L), cld(-7.0L, 1e3L), cld(-7.0L, -1e3L)}, 1e-14, true},
-      {11, {cld(1.001L, 4.998L), cld(1.001L, -4.998L), cld(1.0L, 5.001L), cld(1.0L, -5.001L)}, 1e-12, true},
-      {12, {cld(1e3L, 3.0L), cld(1e3L, -3.0L), cld(1e3L, 1.0L), cld(1e3L, -1.0L)}, 1e-12, true},
-      {13, {cld(2.0L, 1e4L), cld(2.0L, -1e4L), cld(1.0L, 1e3L), cld(1.0L, -1e3L)}, 1e-14, true},
-      {14, {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(1000.0L)}, 1e-12, true},
-      {15, {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(1e-15L)}, 1e-14, true},
-      {16, {cld(1.0L, 0.1L), cld(1.0L, -0.1L), cld(1e16L, 1e7L), cld(1e16L, -1e7L)}, 1e-8, true},
-      {17, {cld(10000.0L), cld(10001.0L), cld(10010.0L), cld(10100.0L)}, 5e-6, true},
-      {18, {cld(40000.0L, 300.0L), cld(40000.0L, -300.0L), cld(30000.0L, 7000.0L), cld(30000.0L, -7000.0L)}, 1e-13, true},
-      {19, {cld(1e44L), cld(1e30L), cld(1e30L), cld(1.0L)}, 5e-8, true},
-      {20, {cld(1e14L), cld(1e7L), cld(1e7L), cld(1.0L)}, 1e-7, true},
-      {21, {cld(1e15L), cld(1e7L), cld(1e7L), cld(1.0L)}, 1e-14, true},
-      {22, {cld(1e154L), cld(1e152L), cld(10.0L), cld(1.0L)}, 1e-14, false},
-  };
-
-  std::vector<Table1Case> out;
-  out.reserve(24);
-  for (const auto& s : specs) {
-    auto coeff = qtest::coeffs_from_real_roots_ld<double>(s.roots);
-    Table1Case tc;
-    tc.id = s.id;
-    tc.monic = {coeff[3], coeff[2], coeff[1], coeff[0]};
-    for (int k = 0; k < 4; ++k) {
-      tc.expected[k] = cd(static_cast<double>(s.roots[k].real()),
-                          static_cast<double>(s.roots[k].imag()));
-    }
-    tc.max_rel_tol = s.tol;
-    tc.check_vieta = s.vieta;
-    out.push_back(tc);
-  }
-
-  // Case 23: a=1, b=1, c=3/8, d=1e-3 (d2 ~ 0)
-  out.push_back({
-      23,
-      {1.0, 1.0, 3.0 / 8.0, 1e-3},
-      {cd(-0.25, 0.828350341238939), cd(-0.25, -0.828350341238939),
-       cd(-0.4973141480600485, 0.0), cd(-0.00268585193995149, 0.0)},
-      1e-13,
-      true
-  });
-
-  // Case 24: S = 1e30 -> roots -S, S, 1, 1/S
-  const double S = 1e30;
-  out.push_back({
-      24,
-      {-(1.0 + 1.0 / S), 1.0 / S - S * S, S * S + S, -S},
-      {cd(-S, 0.0), cd(S, 0.0), cd(1.0, 0.0), cd(1.0 / S, 0.0)},
-      1e-14,
-      false
-  });
-
-  return out;
-}
-
-static constexpr int kPerm[24][4] = {
-    {0, 1, 2, 3}, {0, 1, 3, 2}, {0, 2, 1, 3}, {0, 2, 3, 1}, {0, 3, 1, 2}, {0, 3, 2, 1},
-    {1, 0, 2, 3}, {1, 0, 3, 2}, {1, 2, 0, 3}, {1, 2, 3, 0}, {1, 3, 0, 2}, {1, 3, 2, 0},
-    {2, 0, 1, 3}, {2, 0, 3, 1}, {2, 1, 0, 3}, {2, 1, 3, 0}, {2, 3, 0, 1}, {2, 3, 1, 0},
-    {3, 0, 1, 2}, {3, 0, 2, 1}, {3, 1, 0, 2}, {3, 1, 2, 0}, {3, 2, 0, 1}, {3, 2, 1, 0}};
-
-static inline void match_errors_4(const cd sol[4], const cd ex[4], double errs[4]) {
-  int best = 0;
-  double vmin = std::numeric_limits<double>::infinity();
-  for (int p = 0; p < 24; ++p) {
-    double v = 0.0;
-    for (int k = 0; k < 4; ++k) {
-      double ae = std::abs(ex[k]);
-      double d = std::abs(sol[kPerm[p][k]] - ex[k]);
-      v += (ae == 0.0) ? d : (d / ae);
-    }
-    if (v < vmin) {
-      vmin = v;
-      best = p;
-    }
-  }
-  for (int k = 0; k < 4; ++k) {
-    double ae = std::abs(ex[k]);
-    double d = std::abs(sol[kPerm[best][k]] - ex[k]);
-    errs[k] = (ae == 0.0) ? d : (d / ae);
-  }
-}
 
 }  // namespace
 
 // ============================================================================
-// 1. All 24 Table 1 Extreme Cases Packed + Mixed with Normal Lanes
+// 1. All 24 Table 1 Extreme Cases Packed + Mixed with Normal Lanes + Contracts
 // ============================================================================
 TEST_CASE("batch_table1_24_packed_and_mixed_lanes") {
-  auto cases = build_table1_24_cases();
+  auto cases = qtest::data::build_table1_24_cases();
   CHECK_EQ(cases.size(), static_cast<std::size_t>(24));
+
+  // Shared Table 1, edge-case, and differential oracle contracts
+  BatchDoubleAdapter batch_adapter;
+  qtest::contracts::run_table1_contract(batch_adapter);
+  qtest::contracts::run_edge_cases_contract(batch_adapter);
+  qtest::contracts::run_differential_contract(batch_adapter);
 
   // (a) Packed tightly into 6 SIMD vectors of 4 (compile-time constant N = 24 to guard
   //     against -Waggressive-loop-optimizations when inlined at -O3 -march=native)
@@ -347,78 +255,8 @@ TEST_CASE("batch_arbitrary_sizes_overloads_and_unaligned") {
 //    Huge Roots Mixed with Normal Lanes, Cardano Cancellation (Q < 0)
 // ============================================================================
 TEST_CASE("batch_edge_cases_and_case2_simd") {
-  // (a) Mixed special edge cases
-  {
-    struct EdgeSpec {
-      std::array<double, 4> monic;
-      std::array<cd, 4> expected;
-      double tol;
-    };
-    std::vector<EdgeSpec> edges = {
-        // d == 0: x(x-1)(x-2)(x-3) = x^4 - 6x^3 + 11x^2 - 6x
-        {{-6.0, 11.0, -6.0, 0.0}, {cd(0, 0), cd(1, 0), cd(2, 0), cd(3, 0)}, 1e-13},
-        // x^4 = 0
-        {{0.0, 0.0, 0.0, 0.0}, {cd(0, 0), cd(0, 0), cd(0, 0), cd(0, 0)}, 0.0},
-        // (x^2 + 1)^2 = x^4 + 2x^2 + 1 (Case 3, d2 == 0, complex double roots)
-        {{0.0, 2.0, 0.0, 1.0}, {cd(0, 1), cd(0, 1), cd(0, -1), cd(0, -1)}, 1e-14},
-        // (x - 1)^4 = x^4 - 4x^3 + 6x^2 - 4x + 1 (quadruple root)
-        {{-4.0, 6.0, -4.0, 1.0}, {cd(1, 0), cd(1, 0), cd(1, 0), cd(1, 0)}, 1e-4},
-        // (x^2 - 1)^2 = x^4 - 2x^2 + 1 (Case 3, d2 == 0, real double roots)
-        {{0.0, -2.0, 0.0, 1.0}, {cd(1, 0), cd(1, 0), cd(-1, 0), cd(-1, 0)}, 1e-13},
-        // d == 0 with complex pair: x(x+5)(x^2+4) = x^4 + 5x^3 + 4x^2 + 20x
-        {{5.0, 4.0, 20.0, 0.0}, {cd(0, 0), cd(-5, 0), cd(0, 2), cd(0, -2)}, 1e-13},
-        // Case 23 (near-zero d2)
-        {{1.0, 1.0, 3.0 / 8.0, 1e-3},
-         {cd(-0.25, 0.828350341238939), cd(-0.25, -0.828350341238939),
-          cd(-0.4973141480600485, 0.0), cd(-0.00268585193995149, 0.0)},
-         1e-13},
-        // Huge roots triggering rescaling alongside normal lanes (Case 22)
-        {{-1.01e154, 1e306, -1.1e307, 1e307},
-         {cd(1e154, 0), cd(1e152, 0), cd(10.0, 0), cd(1.0, 0)},
-         1e-13},
-        // Biquadratic (a == 0, c == 0): 4 real roots (x^2 - 1)(x^2 - 4) = x^4 - 5x^2 + 4
-        {{0.0, -5.0, 0.0, 4.0},
-         {cd(1.0, 0), cd(-1.0, 0), cd(2.0, 0), cd(-2.0, 0)},
-         1e-14},
-        // Biquadratic: 4 pure-imaginary roots (x^2 + 1)(x^2 + 4) = x^4 + 5x^2 + 4
-        {{0.0, 5.0, 0.0, 4.0},
-         {cd(0.0, 1.0), cd(0.0, -1.0), cd(0.0, 2.0), cd(0.0, -2.0)},
-         1e-14},
-        // Biquadratic: 4 general complex roots x^4 + 4 = 0 -> +-1 +- i
-        {{0.0, 0.0, 0.0, 4.0},
-         {cd(1.0, 1.0), cd(1.0, -1.0), cd(-1.0, 1.0), cd(-1.0, -1.0)},
-         1e-14},
-        // Extreme biquadratic (overflowing b^2, exercises S6 O6b via scalar/fallback lane):
-        // (x^2 - 1e150)(x^2 - 1e100) = x^4 - 1e150*x^2 + 1e250
-        {{0.0, -1e150, 0.0, 1e250},
-         {cd(1e75, 0), cd(-1e75, 0), cd(1e50, 0), cd(-1e50, 0)},
-         1e-13},
-        // Extreme d == 0 (overflowing cubic, exercises S6 O6a via scalar/fallback lane):
-        // x*(x^3 - 1e306) = x^4 - 1e306*x -> 0, 1e102, 1e102*(-1/2 +- i*sqrt(3)/2)
-        {{0.0, 0.0, -1e306, 0.0},
-         {cd(0.0, 0.0), cd(1e102, 0.0),
-          cd(-0.5e102, 0.86602540378443864676e102), cd(-0.5e102, -0.86602540378443864676e102)},
-         1e-13},
-        // Double zero + quadratic (d == 0, c == 0): x^2*(x - 3)*(x + 7) = x^4 + 4x^3 - 21x^2
-        {{4.0, -21.0, 0.0, 0.0},
-         {cd(0.0, 0.0), cd(0.0, 0.0), cd(3.0, 0.0), cd(-7.0, 0.0)},
-         1e-14},
-    };
-
-    BatchBuffers buf(edges.size());
-    for (std::size_t i = 0; i < edges.size(); ++i) {
-      buf.set_poly(i, edges[i].monic[0], edges[i].monic[1], edges[i].monic[2], edges[i].monic[3]);
-    }
-    buf.solve();
-
-    for (std::size_t i = 0; i < edges.size(); ++i) {
-      auto r = buf.get_roots(i);
-      CHECK(qtest::all_roots_finite<double>(r));
-      CHECK_LE(qtest::max_root_rel_error<double>(r, edges[i].expected), edges[i].tol);
-    }
-  }
-
-  // (b) Explicit Case 2 (d2 > 0) batch: collect 64 genuine d2 > 0 quartics from Sample C
+  // (a) Mixed special edge cases are also covered by run_edge_cases_contract above;
+  //     (b) Explicit Case 2 (d2 > 0) batch: collect 64 genuine d2 > 0 quartics from Sample C
   //     and verify both accuracy AND that AVX2 solves them without scalar fallback!
   {
     std::mt19937_64 rng(7777ULL);
@@ -510,52 +348,12 @@ TEST_CASE("batch_6m_root_stability_and_fallback_rates") {
   std::vector<std::array<cd, 4>> exact_roots(N);
 
   for (int s = 0; s < 6; ++s) {
-    std::mt19937_64 rng(4242ULL + static_cast<uint64_t>(s));
-    std::uniform_real_distribution<double> u(-0.5, 0.5);
-
-    for (std::size_t i = 0; i < N; ++i) {
-      cld xr[4];
-      if (s == 0) {
-        for (int k = 0; k < 4; ++k) xr[k] = cld(u(rng), 0.0L);
-      } else if (s == 1) {
-        double x = u(rng), y = u(rng);
-        xr[0] = cld(u(rng), 0.0L);
-        xr[1] = cld(u(rng), 0.0L);
-        xr[2] = cld(x, y);
-        xr[3] = cld(x, -y);
-      } else if (s == 2) {
-        double x1 = u(rng), y1 = u(rng), x2 = u(rng), y2 = u(rng);
-        xr[0] = cld(x1, y1);
-        xr[1] = cld(x1, -y1);
-        xr[2] = cld(x2, y2);
-        xr[3] = cld(x2, -y2);
-      } else if (s == 3) {
-        double x = u(rng) * 1e6, y = u(rng) * 1e6;
-        xr[0] = cld(u(rng), 0.0L);
-        xr[1] = cld(u(rng), 0.0L);
-        xr[2] = cld(x, y);
-        xr[3] = cld(x, -y);
-      } else if (s == 4) {
-        double x1 = u(rng) * 1e6, y1 = u(rng) * 1e6, x2 = u(rng) * 1e6, y2 = u(rng) * 1e6;
-        xr[0] = cld(x1, y1);
-        xr[1] = cld(x1, -y1);
-        xr[2] = cld(x2, y2);
-        xr[3] = cld(x2, -y2);
-      }
-
-      if (s < 5) {
-        std::array<cld, 4> xarr = {xr[0], xr[1], xr[2], xr[3]};
-        auto coeff = qtest::coeffs_from_real_roots_ld<double>(xarr);
-        buf.set_poly(i, coeff[3], coeff[2], coeff[1], coeff[0]);
-        for (int k = 0; k < 4; ++k) {
-          exact_roots[i][k] = cd(static_cast<double>(xr[k].real()),
-                                 static_cast<double>(xr[k].imag()));
-        }
-      } else {
-        double d_v = u(rng), c_v = u(rng), b_v = u(rng), a_v = u(rng);
-        buf.set_poly(i, a_v, b_v, c_v, d_v);
-      }
-    }
+    auto sample = qtest::data::generate_sample_batch(s, N);
+    buf.a = sample.a;
+    buf.b = sample.b;
+    buf.c = sample.c;
+    buf.d = sample.d;
+    if (sample.has_exact_roots) exact_roots = sample.exact_roots;
 
     const std::size_t fb_lanes = buf.solve_with_stats();
     const double fb_pct = 100.0 * static_cast<double>(fb_lanes) / static_cast<double>(N);
@@ -583,7 +381,7 @@ TEST_CASE("batch_6m_root_stability_and_fallback_rates") {
 
       if (s < 5) {
         double errs[4];
-        match_errors_4(r, exact_roots[i].data(), errs);
+        qtest::data::match_errors_4<double>(r, exact_roots[i].data(), errs);
         for (int k = 0; k < 4; ++k) {
           if (errs[k] == 0.0) ++exact_cnt;
           if (errs[k] > max_err) max_err = errs[k];
@@ -592,16 +390,8 @@ TEST_CASE("batch_6m_root_stability_and_fallback_rates") {
           }
         }
       } else {
-        cd ra = -(r[0] + r[1] + r[2] + r[3]);
-        cd rb = r[0] * r[1] + (r[0] + r[1]) * (r[2] + r[3]) + r[2] * r[3];
-        cd rc = -r[0] * r[1] * (r[2] + r[3]) - r[2] * r[3] * (r[0] + r[1]);
-        cd rd = r[0] * r[1] * r[2] * r[3];
-        double es[4] = {
-            std::abs(ra - buf.a[i]) / std::max(std::abs(buf.a[i]), 1e-300),
-            std::abs(rb - buf.b[i]) / std::max(std::abs(buf.b[i]), 1e-300),
-            std::abs(rc - buf.c[i]) / std::max(std::abs(buf.c[i]), 1e-300),
-            std::abs(rd - buf.d[i]) / std::max(std::abs(buf.d[i]), 1e-300),
-        };
+        double es[4];
+        qtest::data::vieta_rel_errors_4<double>(buf.a[i], buf.b[i], buf.c[i], buf.d[i], r, es);
         for (int k = 0; k < 4; ++k) {
           if (es[k] == 0.0) ++exact_cnt;
           if (es[k] > max_err) max_err = es[k];

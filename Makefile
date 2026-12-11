@@ -95,7 +95,7 @@ accuracytest: accuracytest.cpp $(HEADERS)
 statanalysis: statanalysis.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGSMP) $(LDFLAGS) -o statanalysis statanalysis.cpp  
 
-TEST_DEPS = $(HEADERS) tests/test_framework.hpp
+TEST_DEPS = $(HEADERS) tests/test_framework.hpp tests/test_datasets.hpp tests/test_contracts.hpp
 TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector tests/test_fast_math_kernels tests/test_quartic_batch
 
 # Auto-detect host AVX2/FMA support under -march=native for portable coverage
