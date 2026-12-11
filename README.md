@@ -66,6 +66,30 @@ where
 *case* is an integer between 1 and 24, which corresponds to the 24
 cases shown in Table 1 of the ACM paper.
 
+## Headers & Choosing an Entry Point
+
+All headers are header-only C++17 with zero external dependencies for `float`/`double`/`long double`. See [docs/ENTRY_POINTS.md](docs/ENTRY_POINTS.md) for the full decision matrix, copy-paste examples, and verified benchmarks.
+
+| Header | Primary Entry Point(s) | Best For |
+|---|---|---|
+| `quartic.hpp` | `solve_monic`, `solve_monic_real`, `quartic<T>::find_roots`, `find_real_roots` | General scalar real/complex quartics, real-roots-only fast path, and Boost/MPFR multiprecision |
+| `quartic_warm.hpp` | `solve_monic_warm`, `try_solve_monic_warm`, `solve_monic_real_warm`, `QuarticFactorHint` | Serial continuation loops (`N = 1`: ODE/DAE, EDMD, robotics IK, tracking) and hybrid miss-batching |
+| `quartic_batch.hpp` | `solve_batch_double`, `solve_batch_real_double`, `solve_batch_float` | SoA CPU SIMD batches (4-wide FP64 / 8-wide FP32 AVX2+FMA with portable scalar fallback) |
+| `quartic_batch_omp.hpp` | `solve_batch_double_omp`, `solve_batch_real_double_omp`, `solve_batch_float_omp` | Opt-in multi-core OpenMP CPU batches (`-fopenmp`, bit-for-bit identical to single-threaded batch) |
+| `pvector.hpp` | `pvector<T, N>` | Fixed-size / dynamic vector container used by `quartic<T>` |
+
+## Testing & Coverage
+
+The standalone C++17 test, benchmark, and coverage targets do not require Homebrew, Boost, or GMP:
+
+```bash
+make test           # Run all unit, contract, stability, warm-start, batch, and (if supported) OpenMP tests
+make test_fastmath  # Run real solver tests with -DFAST_MATH
+make test_omp       # Run OpenMP parallel batch tests (-fopenmp)
+make bench          # Run the scalar regression benchmark
+make coverage       # Build & run instrumented tests and report gcov coverage (auto-detects AVX2/FMA/OpenMP)
+```
+
 **Copyright © 2026 Cristiano De Michele**
 
 Permission to make digital or hard copies of all or part of this work for personal or classroom use is granted without fee provided that copies are not made or distributed for profit or commercial advantage and that copies bear this notice and the full citation on the first page. Copyrights for components of this work owned by others than Cristiano De Michele must be honored. Abstracting with credit is permitted. To copy otherwise, or republish, to post on servers or to redistribute to lists, requires prior specific permission and/or a fee. Request permissions from cristiano.demichele@uniroma1.it.
