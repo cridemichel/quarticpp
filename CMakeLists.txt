@@ -27,6 +27,8 @@ set(QUARTICPP_PUBLIC_HEADERS
   pvector.hpp
   quartic.hpp
   quartic_batch.hpp
+  quartic_batch_cmplx.hpp
+  quartic_batch_warm.hpp
   quartic_batch_omp.hpp
   quartic_warm.hpp
 )
@@ -92,12 +94,16 @@ if(QUARTICPP_BUILD_TESTS)
   quarticpp_add_test(test_pvector tests/test_pvector.cpp)
   quarticpp_add_test(test_fast_math_kernels tests/test_fast_math_kernels.cpp)
   quarticpp_add_test(test_quartic_batch tests/test_quartic_batch.cpp)
+  quarticpp_add_test(test_quartic_batch_cmplx tests/test_quartic_batch_cmplx.cpp)
+  quarticpp_add_test(test_quartic_batch_warm tests/test_quartic_batch_warm.cpp)
   quarticpp_add_test(test_quartic_warm tests/test_quartic_warm.cpp)
   quarticpp_add_test(test_headers_odr tests/test_odr_a.cpp tests/test_odr_b.cpp)
 
   if(QUARTICPP_ENABLE_NATIVE_ARCH AND NOT MSVC)
     target_compile_options(test_fast_math_kernels PRIVATE -march=native)
     target_compile_options(test_quartic_batch PRIVATE -march=native)
+    target_compile_options(test_quartic_batch_cmplx PRIVATE -march=native)
+    target_compile_options(test_quartic_batch_warm PRIVATE -march=native)
   endif()
 
   if(QUARTICPP_ENABLE_FAST_MATH_TEST)
@@ -106,13 +112,20 @@ if(QUARTICPP_BUILD_TESTS)
   endif()
 
   if(QUARTICPP_HAS_OPENMP)
-    add_executable(test_quartic_batch_omp tests/test_quartic_batch.cpp)
-    target_link_libraries(test_quartic_batch_omp PRIVATE quarticpp::omp)
-    quarticpp_apply_warnings(test_quartic_batch_omp)
-    if(QUARTICPP_ENABLE_NATIVE_ARCH AND NOT MSVC)
-      target_compile_options(test_quartic_batch_omp PRIVATE -march=native)
-    endif()
-    add_test(NAME test_quartic_batch_omp COMMAND test_quartic_batch_omp)
+    foreach(omp_pair
+        "test_quartic_batch_omp;tests/test_quartic_batch.cpp"
+        "test_quartic_batch_cmplx_omp;tests/test_quartic_batch_cmplx.cpp"
+        "test_quartic_batch_warm_omp;tests/test_quartic_batch_warm.cpp")
+      list(GET omp_pair 0 omp_target)
+      list(GET omp_pair 1 omp_src)
+      add_executable(${omp_target} ${omp_src})
+      target_link_libraries(${omp_target} PRIVATE quarticpp::omp)
+      quarticpp_apply_warnings(${omp_target})
+      if(QUARTICPP_ENABLE_NATIVE_ARCH AND NOT MSVC)
+        target_compile_options(${omp_target} PRIVATE -march=native)
+      endif()
+      add_test(NAME ${omp_target} COMMAND ${omp_target})
+    endforeach()
   endif()
 endif()
 

@@ -19,6 +19,8 @@ PROJECT_HEADERS: List[str] = [
     "quartic.hpp",
     "pvector.hpp",
     "quartic_batch.hpp",
+    "quartic_batch_cmplx.hpp",
+    "quartic_batch_warm.hpp",
     "quartic_batch_omp.hpp",
     "quartic_warm.hpp",
 ]

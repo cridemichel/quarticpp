@@ -5,6 +5,8 @@
 #include "../pvector.hpp"
 #include "../quartic.hpp"
 #include "../quartic_batch.hpp"
+#include "../quartic_batch_cmplx.hpp"
+#include "../quartic_batch_warm.hpp"
 #include "../quartic_batch_omp.hpp"
 #include "../quartic_warm.hpp"
 
@@ -43,6 +45,22 @@ int main() {
   solve_batch_real_double_omp(1, &a, &b, &c, &d, &r0, &r1, &r2, &r3, &bnr);
   if (bnr != 4) {
     std::cerr << "[FAIL] test_odr_a: batch real expected 4, got " << bnr << "\n";
+    return 1;
+  }
+
+  double z = 0.0;
+  solve_batch_cmplx_double_omp(1, &a, &z, &b, &z, &c, &z, &d, &z,
+                               &re0, &re1, &re2, &re3,
+                               &im0, &im1, &im2, &im3);
+
+  double haq = 0.0, hbq = 0.0, hcq = 0.0, hdq = 0.0;
+  std::uint8_t hvalid = 0;
+  QuarticBatchWarmHintsDouble bh{&haq, &hbq, &hcq, &hdq, &hvalid};
+  (void)solve_batch_warm_double_omp(1, &a, &b, &c, &d,
+                                    &re0, &re1, &re2, &re3,
+                                    &im0, &im1, &im2, &im3, bh);
+  if (!hvalid) {
+    std::cerr << "[FAIL] test_odr_a: warm batch hint not populated\n";
     return 1;
   }
 

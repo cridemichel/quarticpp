@@ -3,6 +3,8 @@
 
 #include "../quartic_warm.hpp"
 #include "../quartic_batch_omp.hpp"
+#include "../quartic_batch_warm.hpp"
+#include "../quartic_batch_cmplx.hpp"
 #include "../quartic_batch.hpp"
 #include "../quartic.hpp"
 #include "../pvector.hpp"
@@ -28,6 +30,16 @@ int odr_check_tu_b() {
   int nr = solve_monic_real_warm(-10.0, 35.0, -50.0, 24.0, rr, hint);
   if (nr != 4 || !hint.valid) {
     std::cerr << "[FAIL] test_odr_b: real warm-start failed\n";
+    return 1;
+  }
+
+  double da = -10.0, db = 35.0, dc = -50.0, dd = 24.0, dz = 0.0;
+  double dre0, dre1, dre2, dre3, dim0, dim1, dim2, dim3;
+  solve_batch_cmplx_double(1, &da, &dz, &db, &dz, &dc, &dz, &dd, &dz,
+                           &dre0, &dre1, &dre2, &dre3,
+                           &dim0, &dim1, &dim2, &dim3);
+  if (std::abs((dre0 + dre1 + dre2 + dre3) - 10.0) > 1e-10) {
+    std::cerr << "[FAIL] test_odr_b: complex batch root sum mismatch\n";
     return 1;
   }
 
