@@ -151,27 +151,37 @@ TEST_CASE("bug_oqs_calc_phi0_nr_refinement_active") {
     double a = c[3], b = c[2], cc = c[1], d = c[0];
 
     // Recompute exact shifted g, h as oqs_calc_phi0 does
-    double diskr = 9.0 * a * a - 24.0 * b;
+    double diskr;
+    if constexpr (oqs_detail::has_hw_fma_v<double>) {
+      const double a2 = a * a;
+      const double a2_lo = std::fma(a, a, -a2);
+      diskr = 3.0 * std::fma(3.0, a2_lo, std::fma(3.0, a2, -8.0 * b));
+    } else {
+      diskr = 9.0 * a * a - 24.0 * b;
+    }
     double s = (diskr > 0.0)
                    ? ((a > 0.0) ? -2.0 * b / (3.0 * a + std::sqrt(diskr))
                                 : -2.0 * b / (3.0 * a - std::sqrt(diskr)))
                    : -a / 4.0;
-    double aq = a + 4.0 * s;
-    double bq = b + 3.0 * s * (a + 2.0 * s);
-    double cq = cc + s * (2.0 * b + s * (3.0 * a + 4.0 * s));
-    double dq = d + s * (cc + s * (b + s * (a + s)));
+    double aq = oqs_detail::fma_add(4.0, s, a);
+    double bq = oqs_detail::fma_add(3.0 * s, oqs_detail::fma_add(2.0, s, a), b);
+    double cq = oqs_detail::fma_add(
+        s, oqs_detail::fma_add(s, oqs_detail::fma_add(4.0, s, 3.0 * a), 2.0 * b), cc);
+    double dq = oqs_detail::fma_add(
+        s, oqs_detail::fma_add(s, oqs_detail::fma_add(s, a + s, b), cc), d);
     double gg = bq * bq / 9.0;
     double hh = aq * cq;
-    double g = hh - 4.0 * dq - 3.0 * gg;
-    double h = (8.0 * dq + hh - 2.0 * gg) * bq / 3.0 - cq * cq - dq * aq * aq;
+    double g = oqs_detail::fma_sub(aq, cq, 4.0 * dq) - 3.0 * gg;
+    double h = oqs_detail::fma_add(8.0, dq, hh - 2.0 * gg) * bq / 3.0 -
+               oqs_detail::sum_of_products(cq, cq, dq * aq, aq);
 
     double phi_analytic = 0.0;
     QuarticTestAccess::solve_cubic_depressed(Q, g, h, phi_analytic);
-    double f_analytic = phi_analytic * (phi_analytic * phi_analytic + g) + h;
+    double f_analytic = oqs_detail::fma_add(phi_analytic, phi_analytic * phi_analytic + g, h);
 
     double phi0 = 0.0;
     QuarticTestAccess::calc_phi0(Q, a, b, cc, d, phi0, 0);
-    double f_refined = phi0 * (phi0 * phi0 + g) + h;
+    double f_refined = oqs_detail::fma_add(phi0, phi0 * phi0 + g, h);
 
     double maxtt = std::max({std::abs(phi0 * phi0 * phi0), std::abs(g * phi0), std::abs(h)});
     if (std::abs(f_analytic) > meps * maxtt) {

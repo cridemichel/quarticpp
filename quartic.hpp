@@ -17,15 +17,159 @@
 
 namespace oqs_detail {
 
+#if defined(__GNUC__) || defined(__clang__)
+#define OQS_ALWAYS_INLINE __attribute__((always_inline)) inline
+#elif defined(_MSC_VER)
+#define OQS_ALWAYS_INLINE __forceinline
+#else
+#define OQS_ALWAYS_INLINE inline
+#endif
+
+#if defined(__FMA__) || defined(FP_FAST_FMA) || defined(__FP_FAST_FMA) || defined(__ARM_FEATURE_FMA)
+#define OQS_HAS_HW_FMA_DOUBLE 1
+#else
+#define OQS_HAS_HW_FMA_DOUBLE 0
+#endif
+
+#if defined(__FMA__) || defined(FP_FAST_FMAF) || defined(__FP_FAST_FMAF) || defined(__ARM_FEATURE_FMA)
+#define OQS_HAS_HW_FMA_FLOAT 1
+#else
+#define OQS_HAS_HW_FMA_FLOAT 0
+#endif
+
+template <class T>
+inline constexpr bool has_hw_fma_v =
+    (std::is_same_v<T, double> && OQS_HAS_HW_FMA_DOUBLE) ||
+    (std::is_same_v<T, float> && OQS_HAS_HW_FMA_FLOAT);
+
+// Hardware-FMA multiply-add/sub helpers; fall back to standard arithmetic when
+// hardware FMA is not enabled at compile time (never calling slow software libm fma).
+template <class T>
+OQS_ALWAYS_INLINE T fma_add(T a, T b, T c) noexcept
+{
+  if constexpr (has_hw_fma_v<T>)
+    return std::fma(a, b, c);
+  else
+    return a * b + c;
+}
+
+template <class T>
+OQS_ALWAYS_INLINE T fma_sub(T a, T b, T c) noexcept
+{
+  if constexpr (has_hw_fma_v<T>)
+    return std::fma(a, b, -c);
+  else
+    return a * b - c;
+}
+
+template <class T>
+OQS_ALWAYS_INLINE T fma_nsub(T a, T b, T c) noexcept
+{
+  if constexpr (has_hw_fma_v<T>)
+    return std::fma(-a, b, c);
+  else
+    return c - a * b;
+}
+
+// Kahan compensated difference of products: a*b - c*d (<= 1.5 ULP with HW FMA).
+template <class T>
+OQS_ALWAYS_INLINE T diff_of_products(T a, T b, T c, T d) noexcept
+{
+  if constexpr (has_hw_fma_v<T>)
+    {
+      const T w = c * d;
+      const T e = std::fma(-c, d, w);
+      const T f = std::fma(a, b, -w);
+      return f + e;
+    }
+  else
+    {
+      return a * b - c * d;
+    }
+}
+
+// Kahan compensated sum of products: a*b + c*d (<= 1.5 ULP with HW FMA).
+template <class T>
+OQS_ALWAYS_INLINE T sum_of_products(T a, T b, T c, T d) noexcept
+{
+  if constexpr (has_hw_fma_v<T>)
+    {
+      const T w = c * d;
+      const T e = std::fma(c, d, -w);
+      const T f = std::fma(a, b, w);
+      return f + e;
+    }
+  else
+    {
+      return a * b + c * d;
+    }
+}
+
+// Residual a*b - c for Newton-Raphson: returns exact 0 when fl(a*b) == c so
+// unrepresentable sub-ULP rounding error in a*b does not pollute other variables.
+template <class T>
+OQS_ALWAYS_INLINE T fma_prod_residual(T a, T b, T c) noexcept
+{
+  if constexpr (has_hw_fma_v<T>)
+    {
+      const T p = a * b;
+      return (p == c) ? T(0) : std::fma(a, b, -c);
+    }
+  else
+    {
+      return a * b - c;
+    }
+}
+
+// Hardware-FMA (x + a*b + y) - s: fuses a*b with (x + y - s) when HW FMA is enabled,
+// preserving exact left-to-right S4 evaluation order on portable non-FMA builds.
+template <class T>
+OQS_ALWAYS_INLINE T fma_add_pair_sub(T a, T b, T x, T y, T s) noexcept
+{
+  if constexpr (has_hw_fma_v<T>)
+    return std::fma(a, b, (x + y) - s);
+  else
+    return (x + a * b + y) - s;
+}
+// Lightweight 2-FMA compensated (a*b + c*d) - s: preserves low-order error e
+// across cancellation when a*b + c*d ~= s, with only 1 mul + 2 FMAs + 2 adds.
+template <class T>
+OQS_ALWAYS_INLINE T sum_of_products_sub(T a, T b, T c, T d, T s) noexcept
+{
+  if constexpr (has_hw_fma_v<T>)
+    {
+      const T w = c * d;
+      const T e = std::fma(c, d, -w);
+      const T f = std::fma(a, b, w);
+      return (f - s) + e;
+    }
+  else
+    {
+      return (a * b + c * d) - s;
+    }
+}
+
 // Single Halley iteration on g(y) = 4*y^3 - 3*y - t = 0 for y in [sqrt(3)/2, 1]:
 //   g'(y) = 3*(4*y^2 - 1), g''(y)/2 = 12*y
 //   step = (g * d) / (3*d^2 - 4*y*g), where d = 4*y^2 - 1.
 inline double halley_cos_acos3_step(double y, double t) noexcept
 {
-  const double f4 = 4.0 * (y * y);
-  const double g = y * (f4 - 3.0) - t;
-  const double d = f4 - 1.0;
-  return y - (g * d) / (3.0 * d * d - 4.0 * y * g);
+  if constexpr (has_hw_fma_v<double>)
+    {
+      const double y4 = 4.0 * y;
+      const double f4_m3 = std::fma(y4, y, -3.0);
+      const double g = std::fma(y, f4_m3, -t);
+      const double d = f4_m3 + 2.0;
+      const double denom = diff_of_products(3.0 * d, d, y4, g);
+      return y - (g * d) / denom;
+    }
+  else
+    {
+      const double f4 = 4.0 * (y * y);
+      const double g = y * (f4 - 3.0) - t;
+      const double d = f4 - 1.0;
+      return y - (g * d) / (3.0 * d * d - 4.0 * y * g);
+    }
 }
 
 // Halley-weighted degree-4 minimax polynomial on [0, 1] + 1 Halley step.
@@ -38,7 +182,7 @@ inline double fast_cos_acos3_poly(double t) noexcept
   constexpr double c3 =  0.017866602478104711;
   constexpr double c4 = -0.0042119728577506687;
   const double t2 = t * t;
-  const double y = (c0 + c1 * t) + t2 * ((c2 + c3 * t) + c4 * t2);
+  const double y = fma_add(t2, fma_add(t2, c4, fma_add(t, c3, c2)), fma_add(t, c1, c0));
   return halley_cos_acos3_step(y, t);
 }
 
@@ -78,13 +222,25 @@ inline double fast_cbrt_nonneg(double ax) noexcept
       std::memcpy(&scale, &us, sizeof(scale));
 
       // Minimax linear relative-error approximation of xm^(1/3) on [1, 2]
-      double y = scale * (0.74499197366374936 + 0.26164653910292862 * xm);
+      double y = scale * fma_add(0.26164653910292862, xm, 0.74499197366374936);
 
       // Two Halley steps in residual form (divides rounding error by 3; scale-invariant ratio)
-      double y3 = y * y * y;
-      y -= y * ((y3 - ax) / (2.0 * y3 + ax));
-      y3 = y * y * y;
-      y -= y * ((y3 - ax) / (2.0 * y3 + ax));
+      if constexpr (has_hw_fma_v<double>)
+        {
+          double y2 = y * y;
+          double y3 = y2 * y;
+          y -= y * (std::fma(y2, y, -ax) / std::fma(2.0, y3, ax));
+          y2 = y * y;
+          y3 = y2 * y;
+          y -= y * (std::fma(y2, y, -ax) / std::fma(2.0, y3, ax));
+        }
+      else
+        {
+          double y3 = y * y * y;
+          y -= y * ((y3 - ax) / (2.0 * y3 + ax));
+          y3 = y * y * y;
+          y -= y * ((y3 - ax) / (2.0 * y3 + ax));
+        }
       return y;
     }
   else
@@ -323,7 +479,7 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
                            ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
                            cmplx& AQ, cmplx& BQ, cmplx& CQ, cmplx& DQ);
   inline void NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmplx d, cmplx& AQ, cmplx& BQ, cmplx& CQ, cmplx& DQ);
-  inline void oqs_NRabcd(ntype a, ntype b, ntype c, ntype d,
+  OQS_ALWAYS_INLINE void oqs_NRabcd(ntype a, ntype b, ntype c, ntype d,
                          ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
                          ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const;
   inline void oqs_NRabcd(ntype a, ntype b, ntype c, ntype d, ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const;
@@ -617,12 +773,12 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynam
     {
       QR=Q/R;
       QRSQ=QR*QR; 
-      KK=1.0 - Q*QRSQ;
+      KK=oqs_detail::fma_nsub(Q, QRSQ, ntype(1.0));
     }
   else
     {
       RQ = R/Q;
-      KK = copysign((ntype)1.0,Q)*(RQ*RQ/Q-1.0);
+      KK = copysign((ntype)1.0,Q)*oqs_detail::fma_sub(RQ, RQ/Q, ntype(1.0));
     }
 
   if (KK < 0.0)
@@ -662,7 +818,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynam
         {
           // Avoid catastrophic cancellation in A + B when Q < 0 (A and B have opposite signs):
           // (A + B)(A^2 - AB + B^2) = A^3 + B^3 = -c, with AB = Q and all denominator terms > 0.
-          ntype denom = A*A - Q + B*B;
+          ntype denom = oqs_detail::fma_add(A, A, oqs_detail::fma_add(B, B, -Q));
           if (isinf(denom))
             sol = (-c/ntype(3.0)) / ((A/ntype(3.0))*A - Q/ntype(3.0) + (B/ntype(3.0))*B);
           else
@@ -878,7 +1034,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynam
 {
   /* find analytically the dominant root of a depressed cubic x^3+b*x+c 
    * (see sec. 2.2 in the manuscript) */ 
-  ntype Q, R, Q3, R2, A, B;
+  ntype Q, R, A, B;
   Q = -b/3.0;
   R = 0.5*c;
   // these number could be made larger for long double */
@@ -887,9 +1043,18 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynam
       oqs_solve_cubic_analytic_depressed_handle_inf(b, c, sol);
       return;
     }
-  Q3 = Sqr(Q)*Q;
-  R2 = Sqr(R);
-  if (R2 < Q3)
+  const ntype Q2 = Q * Q;
+  ntype disc;
+  if constexpr (oqs_detail::has_hw_fma_v<ntype>)
+    {
+      const ntype q2_err = std::fma(Q, Q, -Q2);
+      disc = std::fma(-q2_err, Q, oqs_detail::diff_of_products(R, R, Q2, Q));
+    }
+  else
+    {
+      disc = R * R - Q2 * Q;
+    }
+  if (disc < ntype(0.0))
     {
       if constexpr (std::is_same_v<ntype, double>)
         {
@@ -902,6 +1067,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynam
         }
       else
         {
+          const ntype Q3 = Q2 * Q;
           ntype theta;
 #ifdef FAST_MATH
           // if one uses -Ofast rq3 can be > 1 o < -1 
@@ -929,19 +1095,19 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynam
                     std::numeric_limits<double>::is_iec559 &&
                     sizeof(double) == 8)
         {
-          const double arg = std::abs(R) + std::sqrt(R2 - Q3);
+          const double arg = std::abs(R) + std::sqrt(disc);
           A = -std::copysign(1.0, R) * oqs_detail::fast_cbrt_nonneg(arg);
         }
       else
         {
-          A = -copysign((ntype)1.0,R)*cbrt(abs(R) + sqrt(R2 - Q3));
+          A = -copysign((ntype)1.0,R)*cbrt(abs(R) + sqrt(disc));
         }
       if (A==0.0)
 	B=0.0;
       else
 	B = Q/A;
       if (Q < ntype(0.0) && A != ntype(0.0))
-        sol = -c / (A*A - Q + B*B);
+        sol = -c / oqs_detail::fma_add(A, A, oqs_detail::fma_add(B, B, -Q));
       else
         sol = A+B; /* this is always largest root even if A=B */
     }
@@ -1070,7 +1236,16 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dyn
   ntype ggss, hhss, dqss, aqs, bqs, cqs, rfact, rfactsq; 
   int iter;
 
-  diskr=9.0*a*a-24.0*b;                    
+  if constexpr (oqs_detail::has_hw_fma_v<ntype>)
+    {
+      const ntype a2 = a * a;
+      const ntype a2_lo = std::fma(a, a, -a2);
+      diskr = ntype(3.0) * std::fma(ntype(3.0), a2_lo, std::fma(ntype(3.0), a2, ntype(-8.0) * b));
+    }
+  else
+    {
+      diskr=9.0*a*a-24.0*b;                    
+    }
   /* eq. (67) */
   if(diskr > 0.0)
     { 
@@ -1085,14 +1260,15 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dyn
       s=-a/4.0;                                    
     }
   /* eqs. (63) */
-  aq=a+4.0*s;                                      
-  bq=b+3.0*s*(a+2.0*s);                              
-  cq=c+s*(2.0*b+s*(3.0*a+4.0*s));                      
-  dq=d+s*(c+s*(b+s*(a+s)));                      
+  aq=oqs_detail::fma_add(ntype(4.0), s, a);                                      
+  bq=oqs_detail::fma_add(ntype(3.0)*s, oqs_detail::fma_add(ntype(2.0), s, a), b);                              
+  cq=oqs_detail::fma_add(s, oqs_detail::fma_add(s, oqs_detail::fma_add(ntype(4.0), s, ntype(3.0)*a), ntype(2.0)*b), c);                      
+  dq=oqs_detail::fma_add(s, oqs_detail::fma_add(s, oqs_detail::fma_add(s, a+s, b), c), d);                      
   gg=bq*bq/9.0;
   hh=aq*cq;     
-  g=hh-4.0*dq-3.0*gg;                       /* eq. (60) */  
-  h=(8.0*dq+hh-2.0*gg)*bq/3.0-cq*cq-dq*aq*aq; /* eq. (61) */          
+  g=oqs_detail::fma_sub(aq, cq, ntype(4.0)*dq) - ntype(3.0)*gg;                       /* eq. (60) */  
+  h=oqs_detail::fma_add(ntype(8.0), dq, hh - ntype(2.0)*gg)*bq/ntype(3.0)
+    - oqs_detail::sum_of_products(cq, cq, dq*aq, aq); /* eq. (61) */          
   oqs_solve_cubic_analytic_depressed(g, h, rmax);
   if (isnan(rmax) || isinf(rmax))
     {
@@ -1108,8 +1284,9 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dyn
 	  cqs = cq/rfact;
 	  ggss=bqs*bqs/9.0;
 	  hhss=aqs*cqs;   
-	  g=hhss-4.0*dqss-3.0*ggss;                       
-	  h=(8.0*dqss+hhss-2.0*ggss)*bqs/3.0-cqs*(cqs/rfact)-(dq/rfact)*aqs*aqs; 
+	  g=oqs_detail::fma_sub(aqs, cqs, ntype(4.0)*dqss) - ntype(3.0)*ggss;                       
+	  h=oqs_detail::fma_add(ntype(8.0), dqss, hhss - ntype(2.0)*ggss)*bqs/ntype(3.0)
+	    - oqs_detail::sum_of_products(cqs, cqs/rfact, (dq/rfact)*aqs, aqs); 
 	  oqs_solve_cubic_analytic_depressed(g, h, rmax);
 	  if (isnan(rmax) || isinf(rmax))
 	    {
@@ -1123,7 +1300,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dyn
   xsq=x*x;
   xxx=x*xsq;
   gx=g*x;
-  f = x*(xsq + g) + h;
+  f = oqs_detail::fma_add(x, xsq + g, h);
   if (abs(xxx) > abs(gx))
     maxtt = abs(xxx);
   else
@@ -1135,7 +1312,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dyn
     {
       for (iter=0; iter < 8; iter++)
 	{   
-	  df =  3.0*xsq + g;
+	  df =  oqs_detail::fma_add(ntype(3.0), xsq, g);
 	  if (df==0)
 	    {
 	      break;
@@ -1144,7 +1321,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dyn
 	  x += -f/df;
 	  fold = f;
 	  xsq = x*x;
-	  f = x*(xsq + g) + h;
+	  f = oqs_detail::fma_add(x, xsq + g, h);
 	  if (f==0)
 	    {
 	      break;
@@ -1165,9 +1342,9 @@ ntype quartic<ntype,cmplx, dynamic>::oqs_calc_err_ldlt(ntype b, ntype c, ntype d
                                                        ntype d2, ntype l1, ntype l2, ntype l3) const
 {
   /* Eq. (21) in the manuscript */
-  ntype sum = abs((d2 + l1*l1 + ntype(2.0)*l3) - b) * inv_b;
-  sum += abs((ntype(2.0)*d2*l2 + ntype(2.0)*l1*l3) - c) * inv_c;
-  sum += abs((d2*l2*l2 + l3*l3) - d) * inv_d;
+  ntype sum = abs(oqs_detail::fma_add_pair_sub(l1, l1, d2, ntype(2.0)*l3, b)) * inv_b;
+  sum += abs(oqs_detail::sum_of_products_sub(ntype(2.0)*d2, l2, ntype(2.0)*l1, l3, c)) * inv_c;
+  sum += abs(oqs_detail::sum_of_products_sub(d2*l2, l2, l3, l3, d)) * inv_d;
   return sum;
 }
 template <class ntype, class cmplx, bool dynamic> 
@@ -1186,7 +1363,7 @@ template <class ntype, class cmplx, bool dynamic>
 ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_d(ntype errmin, ntype d, ntype inv_d, ntype bq, ntype dq) const
 {
   /* Eq. (53) in the manuscript for real alpha1 (aq), beta1 (bq), alpha2 (cq) and beta2 (dq)*/
-  return abs(bq*dq - d) * inv_d + errmin;
+  return abs(oqs_detail::fma_sub(bq, dq, d)) * inv_d + errmin;
 }
 template <class ntype, class cmplx, bool dynamic>
 ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d,
@@ -1194,9 +1371,9 @@ ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd(ntype a, ntype b, ntype 
                                                         ntype aq, ntype bq, ntype cq, ntype dq) const
 {
   /* Eq. (53) in the manuscript for real alpha1 (aq), beta1 (bq), alpha2 (cq) and beta2 (dq)*/
-  ntype sum = abs(bq*dq - d) * inv_d;
-  sum += abs((bq*cq + aq*dq) - c) * inv_c;
-  sum += abs((bq + aq*cq + dq) - b) * inv_b;
+  ntype sum = abs(oqs_detail::fma_sub(bq, dq, d)) * inv_d;
+  sum += abs(oqs_detail::sum_of_products_sub(bq, cq, aq, dq, c)) * inv_c;
+  sum += abs(oqs_detail::fma_add_pair_sub(aq, cq, bq, dq, b)) * inv_b;
   sum += abs((aq + cq) - a) * inv_a;
   return sum;
 }
@@ -1206,8 +1383,8 @@ ntype quartic<ntype,cmplx, dynamic>::oqs_calc_err_abc(ntype a, ntype b, ntype c,
                                                       ntype aq, ntype bq, ntype cq, ntype dq) const
 {
   /* Eq. (40) in the manuscript */
-  ntype sum = abs((bq*cq + aq*dq) - c) * inv_c;
-  sum += abs((bq + aq*cq + dq) - b) * inv_b;
+  ntype sum = abs(oqs_detail::sum_of_products_sub(bq, cq, aq, dq, c)) * inv_c;
+  sum += abs(oqs_detail::fma_add_pair_sub(aq, cq, bq, dq, b)) * inv_b;
   sum += abs((aq + cq) - a) * inv_a;
   return sum;
 }
@@ -1218,8 +1395,8 @@ void quartic<ntype,cmplx, dynamic>::oqs_NRabcd(ntype a, ntype b, ntype c, ntype 
 {
   /* Newton-Raphson described in sec. 2.3 of the manuscript for real
    * coefficients a,b,c,d */
-  int iter, k1, k2;
-  ntype x02, errf, errfold, x[4], dx[4], det, Jinv[4][4], fvec[4], inv_vr[4];
+  int iter, k1;
+  ntype errf, errfold, x[4], dx[4], fvec[4], inv_vr[4];
   ntype errfmin;
   ntype xmin[4];
 
@@ -1231,9 +1408,9 @@ void quartic<ntype,cmplx, dynamic>::oqs_NRabcd(ntype a, ntype b, ntype c, ntype 
   inv_vr[1] = inv_c;
   inv_vr[2] = inv_b;
   inv_vr[3] = inv_a;
-  fvec[0] = x[1]*x[3] - d;
-  fvec[1] = x[1]*x[2] + x[0]*x[3] - c;
-  fvec[2] = x[1] + x[0]*x[2] + x[3] - b;
+  fvec[0] = oqs_detail::fma_prod_residual(x[1], x[3], d);
+  fvec[1] = oqs_detail::sum_of_products_sub(x[1], x[2], x[0], x[3], c);
+  fvec[2] = oqs_detail::fma_add_pair_sub(x[0], x[2], x[1], x[3], b);
   fvec[3] = x[0] + x[2] - a; 
   errf = ntype(0);
   for (k1=0; k1 < 4; k1++)
@@ -1246,46 +1423,36 @@ void quartic<ntype,cmplx, dynamic>::oqs_NRabcd(ntype a, ntype b, ntype c, ntype 
     return;
   for (iter = 0; iter < 20; iter++)
     {
-      x02 = x[0]-x[2];
-      det = x[1]*x[1] + x[1]*(-x[2]*x02 - ntype(2.0)*x[3]) + x[3]*(x[0]*x02 + x[3]);
+      const ntype x02 = x[0] - x[2];
+      const ntype x31 = x[3] - x[1];
+      const ntype j02 = oqs_detail::fma_sub(x[1], x[2], x[0] * x[3]);
+      const ntype det = oqs_detail::fma_sub(x31, x31, x02 * j02);
       if (det==ntype(0.0))
 	break;
-      ntype inv_det = ntype(1.0) / det;
-      Jinv[0][0] = x02;
-      Jinv[0][1] = x[3] - x[1];
-      Jinv[0][2] = x[1]*x[2] - x[0]*x[3];
-      Jinv[0][3] = -x[1]*Jinv[0][1] - x[0]*Jinv[0][2]; 
-      Jinv[1][0] = x[0]*Jinv[0][0] + Jinv[0][1];
-      Jinv[1][1] = -x[1]*Jinv[0][0];
-      Jinv[1][2] = -x[1]*Jinv[0][1];   
-      Jinv[1][3] = -x[1]*Jinv[0][2];
-      Jinv[2][0] = -Jinv[0][0];
-      Jinv[2][1] = -Jinv[0][1];
-      Jinv[2][2] = -Jinv[0][2];
-      Jinv[2][3] = Jinv[0][2]*x[2] + Jinv[0][1]*x[3];
-      Jinv[3][0] = -x[2]*Jinv[0][0] - Jinv[0][1];
-      Jinv[3][1] = Jinv[0][0]*x[3];
-      Jinv[3][2] = x[3]*Jinv[0][1];
-      Jinv[3][3] = x[3]*Jinv[0][2];
-      for (k1=0; k1 < 4; k1++)
-	{
-	  dx[k1] = ntype(0);
-	  for (k2=0; k2 < 4; k2++)
-	    dx[k1] += Jinv[k1][k2]*fvec[k2];
-	}
+      const ntype inv_det = ntype(1.0) / det;
+      const ntype j03 = -oqs_detail::fma_add(x[1], x31, x[0] * j02);
+      const ntype j10 = oqs_detail::fma_add(x[0], x02, x31);
+      const ntype j23 = oqs_detail::fma_add(j02, x[2], x31 * x[3]);
+      const ntype j30 = oqs_detail::fma_nsub(x[2], x02, -x31);
+      const ntype t = oqs_detail::fma_add(j02, fvec[2], oqs_detail::fma_add(x02, fvec[0], x31 * fvec[1]));
+      const ntype s = oqs_detail::fma_add(j02, fvec[3], oqs_detail::fma_add(x02, fvec[1], x31 * fvec[2]));
+      dx[0] = oqs_detail::fma_add(j03, fvec[3], t);
+      dx[1] = oqs_detail::fma_nsub(x[1], s, j10 * fvec[0]);
+      dx[2] = oqs_detail::fma_sub(j23, fvec[3], t);
+      dx[3] = oqs_detail::fma_add(x[3], s, j30 * fvec[0]);
       if (!isinf(inv_det))
 	{
 	  for (k1=0; k1 < 4; k1++)
-	    x[k1] += -dx[k1]*inv_det;
+	    x[k1] = oqs_detail::fma_nsub(dx[k1], inv_det, x[k1]);
 	}
       else
 	{
 	  for (k1=0; k1 < 4; k1++)
 	    x[k1] += -dx[k1]/det;
 	}
-      fvec[0] = x[1]*x[3] - d;
-      fvec[1] = x[1]*x[2] + x[0]*x[3] - c;
-      fvec[2] = x[1] + x[0]*x[2] + x[3] - b;
+      fvec[0] = oqs_detail::fma_prod_residual(x[1], x[3], d);
+      fvec[1] = oqs_detail::sum_of_products_sub(x[1], x[2], x[0], x[3], c);
+      fvec[2] = oqs_detail::fma_add_pair_sub(x[0], x[2], x[1], x[3], b);
       fvec[3] = x[0] + x[2] - a; 
       errfold = errf;
       errf = ntype(0);
@@ -1322,8 +1489,8 @@ void quartic<ntype,cmplx, dynamic>::NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmpl
 {
   /* Newton-Raphson described in sec. 2.3 of the manuscript for complex
    * coefficients a,b,c,d */
-  int iter, k1, k2;
-  cmplx x02, dx[4], x[4], det, Jinv[4][4], fvec[4];
+  int iter, k1;
+  cmplx dx[4], x[4], fvec[4];
   ntype inv_vr[4];
   ntype errf, errfold;
   ntype errfmin;
@@ -1353,33 +1520,23 @@ void quartic<ntype,cmplx, dynamic>::NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmpl
 
   for (iter = 0; iter < 20; iter++)
     {
-      x02 = x[0]-x[2];
-      det = x[1]*x[1] + x[1]*(-x[2]*x02 - cmplx(2.0)*x[3]) + x[3]*(x[0]*x02 + x[3]);
+      const cmplx x02 = x[0] - x[2];
+      const cmplx x31 = x[3] - x[1];
+      const cmplx j02 = x[1]*x[2] - x[0]*x[3];
+      const cmplx det = x31*x31 - x02*j02;
       if (det==cmplx(0.0))
         break;
-      cmplx inv_det = cmplx(1.0) / det;
-      Jinv[0][0] = x02;
-      Jinv[0][1] = x[3] - x[1];
-      Jinv[0][2] = x[1]*x[2] - x[0]*x[3];
-      Jinv[0][3] = -x[1]*Jinv[0][1] - x[0]*Jinv[0][2]; 
-      Jinv[1][0] = x[0]*Jinv[0][0] + Jinv[0][1];
-      Jinv[1][1] = -x[1]*Jinv[0][0];
-      Jinv[1][2] = -x[1]*Jinv[0][1];   
-      Jinv[1][3] = -x[1]*Jinv[0][2];
-      Jinv[2][0] = -Jinv[0][0];
-      Jinv[2][1] = -Jinv[0][1];
-      Jinv[2][2] = -Jinv[0][2];
-      Jinv[2][3] = Jinv[0][2]*x[2] + Jinv[0][1]*x[3];
-      Jinv[3][0] = -x[2]*Jinv[0][0] - Jinv[0][1];
-      Jinv[3][1] = Jinv[0][0]*x[3];
-      Jinv[3][2] = x[3]*Jinv[0][1];
-      Jinv[3][3] = x[3]*Jinv[0][2];
-      for (k1=0; k1 < 4; k1++)
-        {
-          dx[k1] = cmplx(0);
-          for (k2=0; k2 < 4; k2++)
-            dx[k1] += Jinv[k1][k2]*fvec[k2];
-        }
+      const cmplx inv_det = cmplx(1.0) / det;
+      const cmplx j03 = -x[1]*x31 - x[0]*j02;
+      const cmplx j10 = x[0]*x02 + x31;
+      const cmplx j23 = j02*x[2] + x31*x[3];
+      const cmplx j30 = -x[2]*x02 - x31;
+      const cmplx t = x02*fvec[0] + x31*fvec[1] + j02*fvec[2];
+      const cmplx s = x02*fvec[1] + x31*fvec[2] + j02*fvec[3];
+      dx[0] = t + j03*fvec[3];
+      dx[1] = j10*fvec[0] - x[1]*s;
+      dx[2] = j23*fvec[3] - t;
+      dx[3] = j30*fvec[0] + x[3]*s;
       if (!isinf(inv_det.real()) && !isinf(inv_det.imag()) &&
           !isnan(inv_det.real()) && !isnan(inv_det.imag()))
         {
@@ -1433,7 +1590,7 @@ void quartic<ntype,cmplx, dynamic>::NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmpl
 template <class ntype, class cmplx, bool dynamic> void  quartic<ntype,cmplx, dynamic>::oqs_solve_quadratic(ntype a, ntype b, cmplx roots[2]) const
 { 
   ntype div,sqrtd,diskr,zmax,zmin;
-  diskr=a*a-4.0*b;   
+  diskr = oqs_detail::fma_sub(a, a, ntype(4.0) * b);   
   if(diskr>=0.0)
     {
       if(a>=0.0)
@@ -1494,13 +1651,13 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   const ntype inv_d = oqs_inv_abs(d);
   l1=a/ntype(2.0);          /* eq. (4) */                                        
   l3=b/ntype(6.0)+phi0/ntype(2.0);   /* eq. (6) */                                
-  del2=c-a*l3;     /* defined just after eq. (20) */                             
+  del2=oqs_detail::fma_nsub(a, l3, c);     /* defined just after eq. (20) */                             
   nsol=0;
   const ntype b23 = ntype(2.)*b/ntype(3.);
   const ntype l1sq = l1*l1;
-  bl311 = b23 - phi0 - l1sq;   /* This is d2 as defined in eq. (18)*/
+  bl311 = oqs_detail::fma_nsub(l1, l1, b23 - phi0);   /* This is d2 as defined in eq. (18)*/
   const ntype d2_scale = abs(b23) + abs(phi0) + l1sq;
-  dml3l3 = d-l3*l3;            /* dml3l3 is d3 as defined in eq. (9) with d2=0 */ 
+  dml3l3 = oqs_detail::fma_nsub(l3, l3, d);            /* dml3l3 is d3 as defined in eq. (9) with d2=0 */ 
 
   /* Three possible solutions for d2 and l2 (see eqs. (18)-(20) and discussion which follows).
    * Short-circuit on Candidate 1 when its residual is within 64*meps and bl311 did not suffer
@@ -1568,10 +1725,10 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       /* Case I eqs. (27)-(30) */
       gamma=sqrt(-d2);                               
       aq=l1+gamma;                                  
-      bq=l3+gamma*l2;                              
+      bq=oqs_detail::fma_add(gamma, l2, l3);                              
 
       cq=l1-gamma;                                
-      dq=l3-gamma*l2;                            
+      dq=oqs_detail::fma_nsub(gamma, l2, l3);                            
       if(abs(dq) < abs(bq))
 	dq=d/bq;                                
       else if(abs(dq) > abs(bq))
@@ -1592,7 +1749,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	      nsol = 1;
 	      if (dq != ntype(0.0))
 		{
-		  aqv[nsol] = (c - bq*cq)/dq;    /* eq. (37) */
+		  aqv[nsol] = oqs_detail::fma_nsub(bq, cq, c)/dq;    /* eq. (37) */
 		  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
 		  nsol++;
 		}
@@ -1630,7 +1787,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	      nsol = 1;
 	      if (bq != ntype(0.0))
 		{ 
-		  cqv[nsol] = (c - aq*dq)/bq;              /* eq. (44) */
+		  cqv[nsol] = oqs_detail::fma_nsub(aq, dq, c)/bq;              /* eq. (44) */
 		  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
 		  nsol++;
 		}
@@ -1682,7 +1839,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   
   if (check_always_d20 || realcase[0]==-1 || abs(d2) <= fact_d0*d2_scale)
     {
-      const ntype d3 = d - l3*l3;
+      const ntype d3 = dml3l3;
       ntype err0 = 0;
       if (realcase[0]==1)
 	err0 = oqs_calc_err_d(errmin, d, inv_d, bq, dq);

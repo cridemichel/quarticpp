@@ -206,6 +206,202 @@ TEST_CASE("o4c_fast_cbrt_10m_ulp_and_edges") {
   CHECK(std::isnan(oqs_detail::fast_cbrt_nonneg(qnan)));
 }
 
+namespace {
+
+template <class T>
+void verify_o5_helpers_basic() {
+  // Basic arithmetic identities across float, double, and long double
+  CHECK_NEAR(oqs_detail::fma_add(T(3.0), T(4.0), T(5.0)), T(17.0), T(1e-6));
+  CHECK_NEAR(oqs_detail::fma_sub(T(3.0), T(4.0), T(5.0)), T(7.0), T(1e-6));
+  CHECK_NEAR(oqs_detail::fma_nsub(T(3.0), T(4.0), T(20.0)), T(8.0), T(1e-6));
+  CHECK_NEAR(oqs_detail::diff_of_products(T(7.0), T(6.0), T(5.0), T(4.0)), T(22.0), T(1e-6));
+  CHECK_NEAR(oqs_detail::sum_of_products(T(7.0), T(6.0), T(5.0), T(4.0)), T(62.0), T(1e-6));
+  CHECK_NEAR(oqs_detail::sum_of_products_sub(T(7.0), T(6.0), T(5.0), T(4.0), T(60.0)), T(2.0), T(1e-6));
+  CHECK_NEAR(oqs_detail::fma_add_pair_sub(T(3.0), T(5.0), T(2.0), T(4.0), T(20.0)), T(1.0), T(1e-6));
+  CHECK_NEAR(oqs_detail::fma_prod_residual(T(3.0), T(4.0), T(10.0)), T(2.0), T(1e-6));
+  CHECK_EQ(oqs_detail::fma_prod_residual(T(3.0), T(4.0), T(12.0)), T(0.0));
+
+  // Sign-exact zero cancellation: a*b - a*b == 0 and a*b + (-a)*b == 0
+  const T a = T(1.3333333333333333L);
+  const T b = T(1.7777777777777777L);
+  CHECK_EQ(oqs_detail::diff_of_products(a, b, a, b), T(0.0));
+  CHECK_EQ(oqs_detail::sum_of_products(a, b, -a, b), T(0.0));
+  CHECK_EQ(oqs_detail::fma_add(T(0.0), a, T(0.0)), T(0.0));
+  CHECK_EQ(oqs_detail::fma_sub(T(0.0), a, T(0.0)), T(0.0));
+  CHECK_EQ(oqs_detail::fma_nsub(T(0.0), a, T(0.0)), T(0.0));
+}
+
+}  // namespace
+
+TEST_CASE("o5_fma_and_compensated_helpers_accuracy_and_types") {
+  // Template generality: long double never uses HW FMA (always portable fallback)
+  static_assert(!oqs_detail::has_hw_fma_v<long double>,
+                "long double must use portable fallback");
+
+  verify_o5_helpers_basic<float>();
+  verify_o5_helpers_basic<double>();
+  verify_o5_helpers_basic<long double>();
+
+  // Catastrophic cancellation tests in double
+  {
+    // Exact (1 + 2^-26)^2 - 4*(1/4 + 2^-27) = (1 + 2^-25 + 2^-52) - (1 + 2^-25) = 2^-52
+    const double d26 = std::ldexp(1.0, -26);
+    const double d27 = std::ldexp(1.0, -27);
+    const double exact_disc = std::ldexp(1.0, -52);
+    const double qa = 1.0 + d26;
+    const double qb = 0.25 + d27;
+    const double diskr = oqs_detail::fma_sub(qa, qa, 4.0 * qb);
+    if constexpr (oqs_detail::has_hw_fma_v<double>) {
+      CHECK_EQ(diskr, exact_disc);
+    } else {
+      CHECK(std::isfinite(diskr));
+      CHECK_LE(std::abs(diskr - exact_disc), 4.0 * exact_disc);
+    }
+
+    // Kahan diff_of_products: (1 + 2^-26)*(1 - 2^-26) - 1*1 = -2^-52
+    const double dop = oqs_detail::diff_of_products(1.0 + d26, 1.0 - d26, 1.0, 1.0);
+    if constexpr (oqs_detail::has_hw_fma_v<double>) {
+      CHECK_EQ(dop, -exact_disc);
+    } else {
+      CHECK(std::isfinite(dop));
+    }
+
+    // Kahan sum_of_products: (1 + 2^-26)*(1 - 2^-26) + (-1)*1 = -2^-52
+    const double sop = oqs_detail::sum_of_products(1.0 + d26, 1.0 - d26, -1.0, 1.0);
+    if constexpr (oqs_detail::has_hw_fma_v<double>) {
+      CHECK_EQ(sop, -exact_disc);
+    } else {
+      CHECK(std::isfinite(sop));
+    }
+
+    // sum_of_products_sub: (1 + 2^-26)*(1 - 2^-26) + 1*1 - 2 = -2^-52
+    const double sops = oqs_detail::sum_of_products_sub(1.0 + d26, 1.0 - d26, 1.0, 1.0, 2.0);
+    if constexpr (oqs_detail::has_hw_fma_v<double>) {
+      CHECK_EQ(sops, -exact_disc);
+    } else {
+      CHECK(std::isfinite(sops));
+    }
+
+    // fma_add_pair_sub: (1 + 2^-26)*(1 - 2^-26) + 0.5 + 0.5 - 2.0 = -2^-52
+    const double faps = oqs_detail::fma_add_pair_sub(1.0 + d26, 1.0 - d26, 0.5, 0.5, 2.0);
+    if constexpr (oqs_detail::has_hw_fma_v<double>) {
+      CHECK_EQ(faps, -exact_disc);
+    } else {
+      CHECK(std::isfinite(faps));
+    }
+
+    // fma_prod_residual: fl(1e15 * 2e15) == d -> exact 0 (no sub-ULP phantom residual)
+    const double big_a = 1e15, big_b = 2e15;
+    const double big_d = big_a * big_b;
+    CHECK_EQ(oqs_detail::fma_prod_residual(big_a, big_b, big_d), 0.0);
+    const double big_d_off = std::nextafter(big_d, 0.0);
+    CHECK_LT(0.0, oqs_detail::fma_prod_residual(big_a, big_b, big_d_off));
+
+    // Near-equal non-power-of-two products (tests non-zero Kahan error term e)
+    const double x1 = 3.141592653589793;
+    const double y1 = 2.718281828459045;
+    const double x2 = std::nextafter(x1, 4.0);
+    const double y2 = std::nextafter(y1, 2.0);
+    // Exact cancellation-free identity: x1*y1 - x2*y2 = (x1 - x2)*y1 + x2*(y1 - y2)
+    const long double ref_d =
+        (static_cast<long double>(x1) - static_cast<long double>(x2)) * static_cast<long double>(y1) +
+        static_cast<long double>(x2) * (static_cast<long double>(y1) - static_cast<long double>(y2));
+    const double got_d = oqs_detail::diff_of_products(x1, y1, x2, y2);
+    if constexpr (oqs_detail::has_hw_fma_v<double>) {
+      CHECK_LE(std::abs(static_cast<long double>(got_d) - ref_d),
+               2.0L * std::numeric_limits<double>::epsilon() * std::abs(ref_d));
+    } else {
+      CHECK(std::isfinite(got_d));
+    }
+  }
+
+  // Float precision cancellation check
+  {
+    const float f12 = std::ldexp(1.0f, -12);
+    const float exact_f = std::ldexp(1.0f, -24);
+    const float dop_f = oqs_detail::diff_of_products(1.0f + f12, 1.0f - f12, 1.0f, 1.0f);
+    if constexpr (oqs_detail::has_hw_fma_v<float>) {
+      CHECK_EQ(dop_f, -exact_f);
+    } else {
+      CHECK(std::isfinite(dop_f));
+    }
+  }
+}
+
+TEST_CASE("o5_near_multiple_roots_and_discriminant_cancellation") {
+  // Exercise O5 compensated discriminants, shifted cubic, and factored NRabcd across
+  // near-double/near-quadruple real and complex quartics in float, double, and long double.
+  using cd = std::complex<double>;
+  using cf = std::complex<float>;
+  using cld = std::complex<long double>;
+
+  // Near-double real roots (quadratic discriminant a^2 - 4b ~= 0, cubic R^2 - Q^3 ~= 0)
+  {
+    std::array<cld, 4> exact_ld = {cld(1.0L), cld(1.0L + 1e-6L), cld(-2.0L), cld(-2.0L + 1e-6L)};
+    auto c = qtest::coeffs_from_real_roots_ld<double>(exact_ld);
+    pvector<cd, 4> r;
+    solve_monic(c[3], c[2], c[1], c[0], r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> expected;
+    for (int i = 0; i < 4; ++i)
+      expected[i] = cd(static_cast<double>(exact_ld[i].real()), 0.0);
+    CHECK_LE(qtest::max_root_rel_error<double>(r, expected), 1e-8);
+    std::array<cd, 5> cc = {c[0], c[1], c[2], c[3], c[4]};
+    CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-13);
+  }
+
+  // Near-double complex conjugate pairs (exercises Case 2 & NRabcd det cancellation)
+  {
+    std::array<cld, 4> exact_ld = {
+        cld(1.0L, 2.0L), cld(1.0L, -2.0L),
+        cld(1.0L + 1e-4L, 2.0L + 1e-4L), cld(1.0L + 1e-4L, -(2.0L + 1e-4L))
+    };
+    auto c = qtest::coeffs_from_real_roots_ld<double>(exact_ld);
+    pvector<cd, 4> r;
+    solve_monic(c[3], c[2], c[1], c[0], r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> expected;
+    for (int i = 0; i < 4; ++i)
+      expected[i] = cd(static_cast<double>(exact_ld[i].real()),
+                       static_cast<double>(exact_ld[i].imag()));
+    CHECK_LE(qtest::max_root_rel_error<double>(r, expected), 1e-10);
+  }
+
+  // Float & long double instantiation of full O5 solver path
+  {
+    // (x - 1)(x - 2)(x + 3)(x + 4) = x^4 + 4x^3 - 7x^2 - 22x + 24
+    pvector<cf, 4> rf;
+    solve_monic<float>(4.0f, -7.0f, -22.0f, 24.0f, rf);
+    CHECK(qtest::all_roots_finite<float>(rf));
+    std::array<cf, 4> exp_f = {cf(1.0f), cf(2.0f), cf(-3.0f), cf(-4.0f)};
+    CHECK_LE(qtest::max_root_rel_error<float>(rf, exp_f), 1e-5f);
+
+    pvector<cld, 4> rld;
+    solve_monic<long double>(4.0L, -7.0L, -22.0L, 24.0L, rld);
+    CHECK(qtest::all_roots_finite<long double>(rld));
+    std::array<cld, 4> exp_ld = {cld(1.0L), cld(2.0L), cld(-3.0L), cld(-4.0L)};
+    CHECK_LE(qtest::max_root_rel_error<long double>(rld, exp_ld), 1e-16L);
+  }
+
+  // Complex-coefficient quartic exercising refactored NRabcdCCmplx
+  {
+    quartic<double> Qc;
+    pvector<cd, 5> cpvc;
+    // (x - (1+i))(x - (2-i))(x - (-1+2i))(x - (-2-2i))
+    std::array<cd, 4> roots_c = {cd(1.0, 1.0), cd(2.0, -1.0), cd(-1.0, 2.0), cd(-2.0, -2.0)};
+    cd s1 = -(roots_c[0] + roots_c[1] + roots_c[2] + roots_c[3]);
+    cd s2 = roots_c[0]*roots_c[1] + (roots_c[0]+roots_c[1])*(roots_c[2]+roots_c[3]) + roots_c[2]*roots_c[3];
+    cd s3 = -roots_c[0]*roots_c[1]*(roots_c[2]+roots_c[3]) - roots_c[2]*roots_c[3]*(roots_c[0]+roots_c[1]);
+    cd s4 = roots_c[0]*roots_c[1]*roots_c[2]*roots_c[3];
+    cpvc << s4, s3, s2, s1, cd(1.0, 0.0);
+    Qc.set_coeff(cpvc);
+    pvector<cd, 4> rc;
+    Qc.find_roots(rc);
+    CHECK(qtest::all_roots_finite<double>(rc));
+    CHECK_LE(qtest::max_root_rel_error<double>(rc, roots_c), 1e-14);
+  }
+}
+
 int main(int argc, char** argv) {
   return qtest::run_all(argc, argv);
 }
