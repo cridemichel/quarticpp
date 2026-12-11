@@ -1,0 +1,43 @@
+name: CLA Check
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  statuses: write
+
+concurrency:
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  cla:
+    name: Verify Contributor License Agreement
+    runs-on: ubuntu-latest
+    # Skip non-PR issue comments early to avoid unnecessary checkouts
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null)
+    steps:
+      # Security: always check out the trusted base/default branch (never untrusted PR head code)
+      - name: Checkout trusted repository scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/cla_check.py
+            CLA.md
+
+      - name: Run CLA verification and signature recorder
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLA_SIGNATURES_BRANCH: cla-signatures
+          CLA_SIGNATURES_PATH: signatures/cla-v1.json
+          # Project owners / maintainers are allowlisted by default
+          CLA_ALLOWLIST: cridemichel,cristianburrini,dependabot[bot],github-actions[bot],renovate[bot]
+        run: python3 scripts/cla_check.py
