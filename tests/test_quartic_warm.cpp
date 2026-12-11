@@ -1038,6 +1038,198 @@ TEST_CASE("warm_hybrid_o7_plus_o8_miss_batching") {
 }
 
 // ============================================================================
+// 10. Custom Non-Floating-Point Scalar (Generic Multiprecision Path) &
+//     Case 2 Double-Real-Root Cold Fallback Guard
+// ============================================================================
+namespace qtest_fakemp {
+
+struct FakeMP {
+  long double v;
+  constexpr FakeMP() noexcept : v(0.0L) {}
+  constexpr FakeMP(long double x) noexcept : v(x) {}
+  constexpr FakeMP(double x) noexcept : v(static_cast<long double>(x)) {}
+  constexpr FakeMP(int x) noexcept : v(static_cast<long double>(x)) {}
+  explicit constexpr operator double() const noexcept { return static_cast<double>(v); }
+  explicit constexpr operator long double() const noexcept { return v; }
+
+  constexpr FakeMP operator+() const noexcept { return *this; }
+  constexpr FakeMP operator-() const noexcept { return FakeMP(-v); }
+  constexpr FakeMP& operator+=(const FakeMP& o) noexcept { v += o.v; return *this; }
+  constexpr FakeMP& operator-=(const FakeMP& o) noexcept { v -= o.v; return *this; }
+  constexpr FakeMP& operator*=(const FakeMP& o) noexcept { v *= o.v; return *this; }
+  constexpr FakeMP& operator/=(const FakeMP& o) noexcept { v /= o.v; return *this; }
+
+  friend constexpr FakeMP operator+(const FakeMP& a, const FakeMP& b) noexcept { return FakeMP(a.v + b.v); }
+  friend constexpr FakeMP operator-(const FakeMP& a, const FakeMP& b) noexcept { return FakeMP(a.v - b.v); }
+  friend constexpr FakeMP operator*(const FakeMP& a, const FakeMP& b) noexcept { return FakeMP(a.v * b.v); }
+  friend constexpr FakeMP operator/(const FakeMP& a, const FakeMP& b) noexcept { return FakeMP(a.v / b.v); }
+  friend constexpr bool operator==(const FakeMP& a, const FakeMP& b) noexcept { return a.v == b.v; }
+  friend constexpr bool operator!=(const FakeMP& a, const FakeMP& b) noexcept { return a.v != b.v; }
+  friend constexpr bool operator<(const FakeMP& a, const FakeMP& b) noexcept { return a.v < b.v; }
+  friend constexpr bool operator<=(const FakeMP& a, const FakeMP& b) noexcept { return a.v <= b.v; }
+  friend constexpr bool operator>(const FakeMP& a, const FakeMP& b) noexcept { return a.v > b.v; }
+  friend constexpr bool operator>=(const FakeMP& a, const FakeMP& b) noexcept { return a.v >= b.v; }
+};
+
+inline FakeMP abs(const FakeMP& x) noexcept { return FakeMP(std::abs(x.v)); }
+inline FakeMP sqrt(const FakeMP& x) noexcept { return FakeMP(std::sqrt(x.v)); }
+inline FakeMP cbrt(const FakeMP& x) noexcept { return FakeMP(std::cbrt(x.v)); }
+inline FakeMP cos(const FakeMP& x) noexcept { return FakeMP(std::cos(x.v)); }
+inline FakeMP acos(const FakeMP& x) noexcept { return FakeMP(std::acos(x.v)); }
+inline FakeMP sin(const FakeMP& x) noexcept { return FakeMP(std::sin(x.v)); }
+inline FakeMP copysign(const FakeMP& a, const FakeMP& b) noexcept { return FakeMP(std::copysign(a.v, b.v)); }
+inline FakeMP pow(const FakeMP& a, const FakeMP& b) noexcept { return FakeMP(std::pow(a.v, b.v)); }
+inline bool isnan(const FakeMP& x) noexcept { return std::isnan(x.v); }
+inline bool isinf(const FakeMP& x) noexcept { return std::isinf(x.v); }
+
+struct FakeCmplx {
+  FakeMP re, im;
+  constexpr FakeCmplx() noexcept : re(0.0L), im(0.0L) {}
+  constexpr FakeCmplx(const FakeMP& r, const FakeMP& i = FakeMP(0.0L)) noexcept : re(r), im(i) {}
+  constexpr FakeCmplx(double r, double i = 0.0) noexcept : re(r), im(i) {}
+  constexpr FakeMP real() const noexcept { return re; }
+  constexpr FakeMP imag() const noexcept { return im; }
+  constexpr FakeCmplx operator-() const noexcept { return FakeCmplx(-re, -im); }
+  constexpr FakeCmplx& operator+=(const FakeCmplx& o) noexcept { re += o.re; im += o.im; return *this; }
+  constexpr FakeCmplx& operator-=(const FakeCmplx& o) noexcept { re -= o.re; im -= o.im; return *this; }
+  constexpr FakeCmplx& operator*=(const FakeMP& s) noexcept { re *= s; im *= s; return *this; }
+  constexpr FakeCmplx& operator*=(const FakeCmplx& o) noexcept { *this = (*this) * o; return *this; }
+  constexpr FakeCmplx& operator/=(const FakeCmplx& o) noexcept { *this = (*this) / o; return *this; }
+  friend constexpr FakeCmplx operator+(const FakeCmplx& a, const FakeCmplx& b) noexcept {
+    return FakeCmplx(a.re + b.re, a.im + b.im);
+  }
+  friend constexpr FakeCmplx operator-(const FakeCmplx& a, const FakeCmplx& b) noexcept {
+    return FakeCmplx(a.re - b.re, a.im - b.im);
+  }
+  friend constexpr FakeCmplx operator*(const FakeCmplx& a, const FakeCmplx& b) noexcept {
+    return FakeCmplx(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
+  }
+  friend constexpr FakeCmplx operator/(const FakeCmplx& a, const FakeCmplx& b) noexcept {
+    const FakeMP d = b.re * b.re + b.im * b.im;
+    return FakeCmplx((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d);
+  }
+  friend constexpr bool operator==(const FakeCmplx& a, const FakeCmplx& b) noexcept {
+    return a.re == b.re && a.im == b.im;
+  }
+  friend constexpr bool operator!=(const FakeCmplx& a, const FakeCmplx& b) noexcept {
+    return !(a == b);
+  }
+};
+
+inline FakeCmplx conj(const FakeCmplx& z) noexcept { return FakeCmplx(z.re, -z.im); }
+inline FakeMP abs(const FakeCmplx& z) noexcept { return FakeMP(std::hypot(z.re.v, z.im.v)); }
+inline FakeCmplx sqrt(const FakeCmplx& z) noexcept {
+  const std::complex<long double> s = std::sqrt(std::complex<long double>(z.re.v, z.im.v));
+  return FakeCmplx(FakeMP(s.real()), FakeMP(s.imag()));
+}
+
+}  // namespace qtest_fakemp
+
+namespace std {
+template <>
+struct numeric_limits<qtest_fakemp::FakeMP> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = true;
+  static constexpr bool is_integer = false;
+  static constexpr bool is_exact = false;
+  static constexpr bool is_iec559 = false;
+  static constexpr bool has_infinity = false;
+  static constexpr int digits10 = std::numeric_limits<long double>::digits10;
+  static constexpr qtest_fakemp::FakeMP epsilon() noexcept {
+    return qtest_fakemp::FakeMP(std::numeric_limits<long double>::epsilon());
+  }
+  static constexpr qtest_fakemp::FakeMP max() noexcept {
+    return qtest_fakemp::FakeMP(std::numeric_limits<long double>::max());
+  }
+  static constexpr qtest_fakemp::FakeMP min() noexcept {
+    return qtest_fakemp::FakeMP(std::numeric_limits<long double>::min());
+  }
+};
+}  // namespace std
+
+TEST_CASE("warm_generic_non_fp_scalar_and_case2_double_real_cold_guard") {
+  // 1. Generic non-floating-point scalar (exercises !std::is_floating_point_v<T> paths in quartic_warm.hpp)
+  using MP = qtest_fakemp::FakeMP;
+  using MC = qtest_fakemp::FakeCmplx;
+  static_assert(!std::is_floating_point_v<MP>, "FakeMP must not be a builtin floating-point type");
+
+  quartic_warm<MP, MC> qw;
+  QuarticFactorHint<MP> hint;
+  MC roots[4];
+  const MP a(-10.0), b(35.0), c(-50.0), d(24.0);
+  CHECK(qw.evaluate_hint_residual(a, b, c, d, hint) == std::numeric_limits<MP>::max());
+  CHECK(!qw.solve_monic(a, b, c, d, roots, hint));
+  CHECK(hint.valid);
+  CHECK(qw.try_solve_monic(a + MP(1e-6), b, c, d, roots, hint));
+  CHECK(qw.solve_monic(a + MP(2e-6), b, c, d, roots, hint));
+
+  QuarticFactorHint<MP> rhint;
+  MP rr[4];
+  bool hit = true;
+  CHECK_EQ(qw.solve_monic_real(a, b, c, d, rr, rhint, &hit), 4);
+  CHECK(!hit);
+  CHECK_EQ(qw.solve_monic_real(a + MP(1e-6), b, c, d, rr, rhint, &hit), 4);
+  CHECK(hit);
+
+  // Additional FakeMP paths: zero coeffs (inv_abs(0)), d==0 cubic deflation,
+  // biquadratic complex y, complex conjugate warm-start roots, stale rejection, and handle_inf
+  {
+    QuarticFactorHint<MP> h0;
+    // d == 0 with c != 0: x*(x-1)*(x-2)*(x-3)
+    CHECK(!qw.solve_monic(MP(-6.0), MP(11.0), MP(-6.0), MP(0.0), roots, h0));
+    CHECK_EQ(qw.solve_monic_real(MP(-6.0), MP(11.0), MP(-6.0), MP(0.0), rr, h0, &hit), 4);
+
+    // Biquadratic with complex y: x^4 + 4 = 0
+    QuarticFactorHint<MP> hbi;
+    CHECK(!qw.solve_monic(MP(0.0), MP(0.0), MP(0.0), MP(4.0), roots, hbi));
+
+    // Complex conjugate pairs: (x^2 + 2x + 5)(x^2 - 4x + 13) = x^4 - 2x^3 + 10x^2 + 6x + 65
+    QuarticFactorHint<MP> hc;
+    CHECK(!qw.solve_monic(MP(-2.0), MP(10.0), MP(6.0), MP(65.0), roots, hc));
+    CHECK(qw.try_solve_monic(MP(-2.0 + 1e-6), MP(10.0), MP(6.0), MP(65.0), roots, hc));
+
+    // Stale hint rejection (exercises secondary backward-stability check in FakeMP)
+    CHECK(!qw.try_solve_monic(MP(20.0), MP(100.0), MP(200.0), MP(300.0), roots, hc));
+
+    // Huge scale FakeMP (exercises handle_inf & rescaling cleanly on both 64-bit and 80-bit long double)
+    QuarticFactorHint<MP> hh;
+    const MP s(std::pow(std::numeric_limits<long double>::max(), 0.2L));
+    CHECK(!qw.solve_monic(MP(-10.0) * s, MP(35.0) * s * s, MP(-50.0) * s * s * s,
+                          MP(24.0) * s * s * s * s, roots, hh));
+    // Tiny determinant fallback (inv_det == inf -> else branch nx = x - dx/det)
+    QuarticFactorHint<MP> hdet;
+    const MP sd(std::pow(std::numeric_limits<long double>::min(), 0.2L));
+    hdet.aq = MP(-3.0) * sd; hdet.bq = MP(2.0) * sd * sd;
+    hdet.cq = MP(-7.0) * sd; hdet.dq = MP(12.0) * sd * sd;
+    hdet.valid = true;
+    (void)qw.try_solve_monic(MP(-10.0) * sd * MP(1.0 + 1e-6), MP(35.0) * sd * sd,
+                             MP(-50.0) * sd * sd * sd, MP(24.0) * sd * sd * sd * sd,
+                             roots, hdet);
+  }
+
+  // 2. Case 2 double-real-root cold fallback guard in solve_monic_real_warm (L640-645):
+  //    (x - 3)^2 * ((x - 3)^2 + 1) = x^4 - 12x^3 + 55x^2 - 114x + 90 with tiny +eps perturbation
+  //    where complex solve_monic emits tiny non-zero imaginary parts (nreal == 0, im2 <= 64*eps*mag2)
+  {
+    const double pert[] = {0.0, 1e-16, 1e-15, 5e-15, 1e-14};
+    for (double p : pert) {
+      QuarticFactorHint<double> h;
+      double r[4] = {0.0, 0.0, 0.0, 0.0};
+      bool hflag = true;
+      // (x^2 - 6x + 9)(x^2 - 6x + 10) + p = x^4 - 12x^3 + 55x^2 - 114x + (90 + p)
+      int nr = solve_monic_real_warm(-12.0, 55.0, -114.0, 90.0 + p, r, h, &hflag);
+      CHECK(!hflag);
+      CHECK(nr == 0 || nr == 2);
+      // Also test (x^2 - 2x - 3)^2 + 4*(x - 3)^2 + p (explicit Case 2 double real root at x=3)
+      QuarticFactorHint<double> h2;
+      int nr2 = solve_monic_real_warm(-4.0, 2.0, -12.0, 45.0 + p, r, h2, &hflag);
+      CHECK(!hflag);
+      CHECK(nr2 == 0 || nr2 == 2);
+    }
+  }
+}
+
+// ============================================================================
 // Interleaved A/B Benchmark (--bench)
 // ============================================================================
 static volatile double g_warm_bench_sink = 0.0;

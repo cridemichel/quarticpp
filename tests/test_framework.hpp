@@ -59,6 +59,12 @@ struct Registrar {
 
 inline int run_all(int argc, char** argv) {
   std::string filter = (argc >= 2) ? argv[1] : "";
+  if (filter == "--list") {
+    for (const auto& tc : registry()) {
+      std::cout << tc.name << "\n";
+    }
+    return 0;
+  }
   int ran = 0;
   int failed_tests = 0;
   for (const auto& tc : registry()) {

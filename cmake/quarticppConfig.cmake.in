@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+set(QUARTICPP_HAS_OPENMP @QUARTICPP_HAS_OPENMP@)
+if(QUARTICPP_HAS_OPENMP)
+  find_dependency(OpenMP COMPONENTS CXX)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/quarticppTargets.cmake")
+
+check_required_components(quarticpp)

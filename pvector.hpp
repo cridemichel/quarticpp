@@ -71,7 +71,12 @@ struct AnOpV {
 	return 0;
 #endif
     }
-    int get_N() const {return lhs.get_N();}
+    int get_N() const {
+      if constexpr (tipo == VOpTypes::ScalTimesVec)
+        return rhs.get_N();
+      else
+        return lhs.get_N();
+    }
     Lhs const& get_lhs() const { return lhs; }
     Rhs const& get_rhs() const { return rhs; }
 };
@@ -95,7 +100,7 @@ public:
   pvecsta() = default;
   pvecsta(int NN): pvecsta()
     {
-      NN=NT;// just to avoid warnings
+      (void)NN; // just to avoid warnings
       //empty body
     }
 };
@@ -262,11 +267,11 @@ template <class ntype,int NT> class pvecbasedyn: public pvecdyn<ntype,NT> {
   //int nr, nc;
 public:
   constexpr static int dynamic = true;
-  pvecbasedyn<ntype,NT>(int NN): pvecdyn<ntype,NT>(NN)
+  pvecbasedyn(int NN): pvecdyn<ntype,NT>(NN)
   {
     // empty body
   }
-  pvecbasedyn<ntype,NT>(): pvecdyn<ntype,NT>()
+  pvecbasedyn(): pvecdyn<ntype,NT>()
   {
     // empty body
   }
@@ -318,12 +323,12 @@ public:
     {
       maxdigits=p;
     }
-  pvector<ntype,NT>(int NN): pvecbase<ntype,NT>(NN)
+  pvector(int NN): pvecbase<ntype,NT>(NN)
     {
       // empty body
     }
-  pvector<ntype,NT>() = default;
-  explicit pvector<ntype,NT>(ntype a)
+  pvector() = default;
+  explicit pvector(ntype a)
     {
       if (N >= 1)
         v[0]=a;
@@ -334,7 +339,7 @@ public:
       if (N>=4)
         v[3]=0;
     }
-  pvector<ntype,NT>(ntype a, ntype b, ntype c=0, ntype d=0)
+  pvector(ntype a, ntype b, ntype c=0, ntype d=0)
     {
       if (N >= 1)
         v[0]=a;
@@ -374,7 +379,9 @@ public:
     }
   // constructor with AnOpV argument triggers evaluation of lazy expression
   template<typename Lhs, typename Rhs, int tipo>
-    pvector<ntype,NT>(AnOpV<ntype,NT, tipo, Lhs, Rhs> const& op) {
+    pvector(AnOpV<ntype,NT, tipo, Lhs, Rhs> const& op) {
+      if constexpr (NT < 0)
+        this->allocate(op.get_N());
       for (int i=0; i < N; i++)
 	v[i] = op.get_v(i);
     }
@@ -481,7 +488,7 @@ public:
       else
 	{
 	  pvector<ntype, NT> v2;
-	  if (NT < 0)
+	  if constexpr (NT < 0)
 	    v2.allocate(N);
 	  for (i=0; i < N; i++)
 	    v2.v[i] = v[i] - v1.v[i];

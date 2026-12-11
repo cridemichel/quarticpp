@@ -820,6 +820,168 @@ TEST_CASE("cmplx_1m_root_stability") {
   CHECK_LE(f12, 6.0e-6);  // S7 baseline: 5.0e-6 (5 / 1,000,000 roots)
 }
 
+// ============================================================================
+// 10. Targeted Coverage: Extreme Complex c4 Fallbacks & handle_inf_cmplx Edges
+// ============================================================================
+TEST_CASE("cmplx_coverage_edge_branches") {
+  // 1. Static & dynamic set_coeff extreme complex c4 (inv_c4 overflow/underflow -> cmplx_div fallback)
+  {
+    const std::array<cd, 4> exact = {
+        cd(1.0, 1.0), cd(-2.0, 0.5), cd(0.5, -1.5), cd(2.0, -0.25)
+    };
+    auto base = qtest::coeffs_from_cmplx_roots<double>(exact);
+
+    // 1e-309 overflows 1/c4 (> DBL_MAX) while preserving ~50 bits of mantissa precision
+    const cd scales[] = {cd(1e-309, 0.0), cd(1e305, 1e305)};
+    for (const cd& sc : scales) {
+      // Static quartic
+      quartic<double, cd, false> Qs;
+      pvector<cd, 5> cs;
+      for (int i = 0; i < 5; ++i) cs[i] = base[i] * sc;
+      Qs.set_coeff(cs);
+      pvector<cd, 4> rs;
+      Qs.find_roots(rs);
+      CHECK(qtest::all_roots_finite<double>(rs));
+      CHECK_LE(qtest::max_root_rel_error<double>(rs, exact), 1e-11);
+
+      // Dynamic quartic
+      quartic<double, cd, true> Qd;
+      pvector<cd, -1> cdy(5);
+      for (int i = 0; i < 5; ++i) cdy[i] = base[i] * sc;
+      Qd.set_coeff(cdy);
+      pvector<cd, -1> rdy(4);
+      Qd.find_roots(rdy);
+      CHECK(qtest::all_roots_finite<double>(rdy));
+      CHECK_LE(qtest::max_root_rel_error<double>(rdy, exact), 1e-11);
+    }
+  }
+
+  // 2. White-box solve_cubic_handle_inf_cmplx branches (real Ar==0, real isinf(denom),
+  //    complex |R|>|Q|, complex |Q|>=|R|, A==0, asol[2] max, and long double non-IEEE path)
+  {
+    quartic<double, cd> Q;
+    cd sol(1.0, 1.0);
+    // Real-only zero and subnormal Q (Ar == 0 -> Br = 0)
+    QuarticTestAccess::solve_cubic_handle_inf_cmplx(Q, cd(0.0, 0.0), cd(0.0, 0.0), sol);
+    CHECK_EQ(sol.real(), 0.0);
+    CHECK_EQ(sol.imag(), 0.0);
+    sol = cd(1.0, 1.0);
+    QuarticTestAccess::solve_cubic_handle_inf_cmplx(Q, cd(3e-320, 0.0), cd(0.0, 0.0), sol);
+    CHECK(std::isfinite(sol.real()) && std::isfinite(sol.imag()));
+    CHECK_LE(std::abs(sol), 1e-159);
+
+    // Zero depressed cubic (A == 0 -> B = 0 in solve_cubic_depressed_cmplx)
+    sol = cd(1.0, 1.0);
+    QuarticTestAccess::solve_cubic_depressed_cmplx(Q, cd(0.0, 0.0), cd(0.0, 0.0), sol);
+    CHECK_EQ(sol.real(), 0.0);
+    CHECK_EQ(sol.imag(), 0.0);
+
+    // cmplx_cbrt_double_normal rounding clamp (t = ar/r > 1.0)
+    {
+      cd zc = oqs_detail::cmplx_cbrt_double_normal(1.0, 0.0, std::nextafter(1.0, 0.0));
+      CHECK_NEAR(zc.real(), 1.0, 1e-14);
+      CHECK_NEAR(zc.imag(), 0.0, 1e-14);
+    }
+
+    // Real-only huge negative Q
+    QuarticTestAccess::solve_cubic_handle_inf_cmplx(Q, cd(3e200, 0.0), cd(2e200, 0.0), sol);
+    CHECK(std::isfinite(sol.real()) && std::isfinite(sol.imag()));
+    CHECK_NEAR(sol.real(), -2.0 / 3.0, 1e-12);
+
+    // Complex |R| > |Q| and |Q| >= |R| across multiple phases (exercises asol[0..2] selection)
+    const double angles[] = {0.3, 1.1, 2.2, 3.5, 4.7, 5.8};
+    for (double th : angles) {
+      cd b1 = std::polar(1e120, th);
+      cd c1 = std::polar(1e200, 2.0 * th + 0.5);  // |R| > |Q|
+      QuarticTestAccess::solve_cubic_handle_inf_cmplx(Q, b1, c1, sol);
+      CHECK(std::isfinite(sol.real()) && std::isfinite(sol.imag()));
+
+      cd b2 = std::polar(1e200, th);
+      cd c2 = std::polar(1e120, th + 1.0);  // |Q| >= |R|
+      QuarticTestAccess::solve_cubic_handle_inf_cmplx(Q, b2, c2, sol);
+      CHECK(std::isfinite(sol.real()) && std::isfinite(sol.imag()));
+    }
+
+    // Complex non-IEEE (long double) path inside handle_inf_cmplx
+    quartic<long double, cld> Ql;
+    cld soll(0.0L, 0.0L);
+    QuarticTestAccess::solve_cubic_handle_inf_cmplx(Ql, cld(1e200L, 2e200L), cld(3e250L, -1e250L), soll);
+    CHECK(std::isfinite(static_cast<double>(soll.real())) &&
+          std::isfinite(static_cast<double>(soll.imag())));
+    QuarticTestAccess::solve_cubic_handle_inf_cmplx(Ql, cld(3e250L, -2e250L), cld(1e200L, 1e200L), soll);
+    CHECK(std::isfinite(static_cast<double>(soll.real())) &&
+          std::isfinite(static_cast<double>(soll.imag())));
+  }
+
+  // 3. White-box calc_phi0_cmplx with scaled = 1, plus ah > maxtt branch
+  {
+    quartic<double, cd> Q;
+    cd phi0(0.0, 0.0);
+    QuarticTestAccess::calc_phi0_cmplx(Q, cd(0.0, 0.0), cd(1e202, 0.0),
+                                       cd(0.0, 0.0), cd(1e304, -1e303), phi0, 1);
+    CHECK(std::isfinite(phi0.real()) && std::isfinite(phi0.imag()));
+
+    // Trigger ah > maxtt in phi0 NR residual scaling
+    QuarticTestAccess::calc_phi0_cmplx(Q, cd(1e-2, 1e-2), cd(1e-2, -1e-2),
+                                       cd(1e-1, 2e-1), cd(1e-3, -1e-3), phi0, 0);
+    CHECK(std::isfinite(phi0.real()) && std::isfinite(phi0.imag()));
+  }
+
+  // 4. Complex Case 3 |bcx1| > |dcx1| branch (dcx1 = d / bcx1)
+  {
+    quartic<double, cd> Q;
+    Q.set_check_always_d20(true);
+    // (x^2 + 2x + (7+i))(x^2 + 2x + (3+i)) = x^4 + 4x^3 + (14+2i)x^2 + (20+4i)x + (20+10i)
+    pvector<cd, 5> c;
+    c << cd(20.0, 10.0), cd(20.0, 4.0), cd(14.0, 2.0), cd(4.0, 0.0), cd(1.0, 0.0);
+    Q.set_coeff(c);
+    pvector<cd, 4> r;
+    Q.find_roots(r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 5> cc = {c[0], c[1], c[2], c[3], c[4]};
+    CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-12);
+  }
+
+  // 5. Float complex fast paths & handle_inf_cmplx (d==0, biquadratic, scaled quadratic, handle_inf)
+  {
+    using cf = std::complex<float>;
+    quartic<float, cf> Qf;
+    pvector<cf, 5> c;
+    pvector<cf, 4> r;
+
+    // d == 0 with c != 0: x*(x - (1+i))*(x + (2-i))*(x - (0.5-0.5i))
+    const std::array<cf, 4> ex_d0 = {cf(0.0f, 0.0f), cf(1.0f, 1.0f), cf(-2.0f, 1.0f), cf(0.5f, -0.5f)};
+    auto cd0 = qtest::coeffs_from_cmplx_roots<float>(ex_d0);
+    for (int i = 0; i < 5; ++i) c[i] = cd0[i];
+    c[0] = cf(0.0f, 0.0f);
+    Qf.set_coeff(c);
+    Qf.find_roots(r);
+    CHECK(qtest::all_roots_finite<float>(r));
+    CHECK_LE(qtest::max_root_rel_error<float>(r, ex_d0), 1e-4f);
+
+    // Biquadratic: x^4 + (2+i)x^2 + (1-2i) = 0
+    c << cf(1.0f, -2.0f), cf(0.0f, 0.0f), cf(2.0f, 1.0f), cf(0.0f, 0.0f), cf(1.0f, 0.0f);
+    Qf.set_coeff(c);
+    Qf.find_roots(r);
+    CHECK(qtest::all_roots_finite<float>(r));
+    std::array<cf, 5> cbi = {c[0], c[1], c[2], c[3], c[4]};
+    CHECK_LE(qtest::vieta_backward_error<float>(cbi, r), 1e-4f);
+
+    // Scaled complex quadratic in float (d==0, c==0, huge b -> oqs_solve_quadratic_cmplx_safe scaling)
+    c << cf(0.0f, 0.0f), cf(0.0f, 0.0f), cf(1e25f, -1e25f), cf(1e22f, 1e22f), cf(1.0f, 0.0f);
+    Qf.set_coeff(c);
+    Qf.find_roots(r);
+    CHECK(qtest::all_roots_finite<float>(r));
+
+    // handle_inf_cmplx in float for |R| > |Q| and |Q| >= |R|
+    cf solf(0.0f, 0.0f);
+    QuarticTestAccess::solve_cubic_handle_inf_cmplx(Qf, cf(1e15f, 2e15f), cf(3e25f, -1e25f), solf);
+    CHECK(std::isfinite(solf.real()) && std::isfinite(solf.imag()));
+    QuarticTestAccess::solve_cubic_handle_inf_cmplx(Qf, cf(3e25f, -2e25f), cf(1e15f, 1e15f), solf);
+    CHECK(std::isfinite(solf.real()) && std::isfinite(solf.imag()));
+  }
+}
+
 int main(int argc, char** argv) {
   return qtest::run_all(argc, argv);
 }

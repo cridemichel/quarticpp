@@ -701,25 +701,26 @@ TEST_CASE("batch_real_double_contracts_sizes_and_edge_cases") {
     CHECK_EQ(fb, static_cast<std::size_t>(64));
 #endif
 
-    // Mixed Case 2 + real double root (x - 2)^2*(x^2 + 1) = x^4 - 4x^3 + 5x^2 - 4x + 4
-    // + all-fallback Case 3 / d==0 vector (4 lanes) + mixed Case 1 (4R, 2R, 0R, fallback)
-    BatchRealBuffers mix(12);
-    // Vector 0: 3 pure Case 2 + 1 Case 2 real double root (exercises partial Case 2 fallback)
+    // Vector 0: 3 pure Case 2 + 1 Case 2 real double root
+    // Vector 1: 4 all-fallback lanes (d==0, x^4, (x^2+1)^2, (x-1)^4)
+    // Vector 2: mixed Case 1 (4R, 2R+2C, 4C-via-Case1, d==0 fallback)
+    // Vector 3: 3 pure Case 2 (0 real, vectorized) + 1 d==0 fallback -> c1_bits==0 && 0 < fb_mask < 0xF
+    BatchRealBuffers mix(16);
     for (int k = 0; k < 3; ++k) mix.set_poly(k, c2buf.a[k], c2buf.b[k], c2buf.c[k], c2buf.d[k]);
     mix.set_poly(3, -4.0, 5.0, -4.0, 4.0);
-    // Vector 1: 4 all-fallback lanes (d==0, x^4, (x^2+1)^2, (x-1)^4)
     mix.set_poly(4, -6.0, 11.0, -6.0, 0.0);
     mix.set_poly(5, 0.0, 0.0, 0.0, 0.0);
     mix.set_poly(6, 0.0, 2.0, 0.0, 1.0);
     mix.set_poly(7, -4.0, 6.0, -4.0, 1.0);
-    // Vector 2: mixed Case 1 (4R, 2R+2C, 4C-via-Case1, d==0 fallback)
     mix.set_poly(8, -10.0, 35.0, -50.0, 24.0);  // 4 real: 1,2,3,4
     mix.set_poly(9, -1.0, 1.0, 9.0, -10.0);     // 2 real: 1,-2
     mix.set_poly(10, -2.0, 6.0, -2.0, 5.0);     // 0 real: (x^2+1)(x^2-2x+5)
     mix.set_poly(11, 4.0, -21.0, 0.0, 0.0);     // d==0 double root at 0: 0,0,3,-7
+    for (int k = 0; k < 3; ++k) mix.set_poly(12 + k, c2buf.a[k], c2buf.b[k], c2buf.c[k], c2buf.d[k]);
+    mix.set_poly(15, -6.0, 11.0, -6.0, 0.0);    // d==0 fallback lane with 3 Case 2 lanes
 
     (void)mix.solve_with_stats();
-    for (std::size_t i = 0; i < 12; ++i) {
+    for (std::size_t i = 0; i < 16; ++i) {
       double got[4] = {mix.r[0][i], mix.r[1][i], mix.r[2][i], mix.r[3][i]};
       check_real_lane_matches_scalar(mix.a[i], mix.b[i], mix.c[i], mix.d[i], got, mix.nreal[i], 1e-4);
     }
@@ -1171,6 +1172,32 @@ TEST_CASE("batch_omp_contracts_and_multichunk_correctness") {
       }
     }
   }
+
+#ifdef _OPENMP
+  // Exercise single-thread (max_threads == 1) and single-chunk (num_chunks == 1) fallback branches
+  {
+    const int prev_threads = omp_get_max_threads();
+    omp_set_num_threads(1);
+    auto sb = qtest::data::generate_sample_batch(0, 64, 9001ULL);
+    BatchBuffers d_ref(64), d_1t(64);
+    d_ref.a = d_1t.a = sb.a;
+    d_ref.b = d_1t.b = sb.b;
+    d_ref.c = d_1t.c = sb.c;
+    d_ref.d = d_1t.d = sb.d;
+    d_ref.solve();
+    solve_batch_double_omp(64, d_1t.a.data(), d_1t.b.data(), d_1t.c.data(), d_1t.d.data(),
+                           d_1t.re[0].data(), d_1t.re[1].data(), d_1t.re[2].data(), d_1t.re[3].data(),
+                           d_1t.im[0].data(), d_1t.im[1].data(), d_1t.im[2].data(), d_1t.im[3].data(),
+                           16);
+    omp_set_num_threads(prev_threads);
+    for (std::size_t i = 0; i < 64; ++i) {
+      for (int k = 0; k < 4; ++k) {
+        CHECK_EQ(d_1t.re[k][i], d_ref.re[k][i]);
+        CHECK_EQ(d_1t.im[k][i], d_ref.im[k][i]);
+      }
+    }
+  }
+#endif
 }
 
 static volatile double g_bench_sink = 0.0;

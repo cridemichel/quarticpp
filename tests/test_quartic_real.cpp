@@ -299,6 +299,41 @@ TEST_CASE("bug_fast_math_rq3_clamping") {
       CHECK_NEAR(sol_neg / (-expected), 1.0, 1e-6);
     }
   }
+  // Also exercise float and long double non-double FAST_MATH rq3 clamping (>1 and <-1)
+  {
+    quartic<float> Qf;
+    for (int k = 1; k <= 1200; ++k) {
+      float Qval = 1.0f + static_cast<float>(k) * 0.00137f;
+      float bval = -3.0f * Qval;
+      float Q3 = Qval * Qval * Qval;
+      float R = std::sqrt(Q3);
+      for (int u = 0; u < 4; ++u) {
+        R = std::nextafter(R, 0.0f);
+        float sol = 0.0f, sol_neg = 0.0f;
+        QuarticTestAccess::solve_cubic_depressed(Qf, bval, 2.0f * R, sol);
+        QuarticTestAccess::solve_cubic_depressed(Qf, bval, -2.0f * R, sol_neg);
+        float expected = -2.0f * std::sqrt(Qval);
+        CHECK_NEAR(sol / expected, 1.0f, 1e-3f);
+        CHECK_NEAR(sol_neg / (-expected), 1.0f, 1e-3f);
+      }
+    }
+    quartic<long double> Ql;
+    for (int k = 1; k <= 400; ++k) {
+      long double Qval = 1.0L + static_cast<long double>(k) * 0.00731L;
+      long double bval = -3.0L * Qval;
+      long double Q3 = Qval * Qval * Qval;
+      long double R = std::sqrt(Q3);
+      for (int u = 0; u < 4; ++u) {
+        R = std::nextafter(R, 0.0L);
+        long double sol = 0.0L, sol_neg = 0.0L;
+        QuarticTestAccess::solve_cubic_depressed(Ql, bval, 2.0L * R, sol);
+        QuarticTestAccess::solve_cubic_depressed(Ql, bval, -2.0L * R, sol_neg);
+        long double expected = -2.0L * std::sqrt(Qval);
+        CHECK_NEAR(static_cast<double>(sol / expected), 1.0, 1e-6);
+        CHECK_NEAR(static_cast<double>(sol_neg / (-expected)), 1.0, 1e-6);
+      }
+    }
+  }
   (void)b;
   (void)hit_count;
 }
@@ -1377,6 +1412,111 @@ TEST_CASE("o6c_find_real_roots_and_solve_monic_real") {
         check_real_set(r_only, nreal, expected_real, 1e-13);
       }
     }
+  }
+}
+
+// ============================================================================
+// 14. Targeted Coverage: Case 2 d2~0 Complex Factors, Dynamic Extreme c4,
+//     and Depressed Cubic handle_inf / NR Edge Branches
+// ============================================================================
+TEST_CASE("real_coverage_edge_branches") {
+  // 1. Dynamic quartic_base_dynamic::set_coeff extreme c4 overflow/underflow fallback
+  {
+    quartic<double, cd, true> Qdyn;
+    pvector<double, -1> c_tiny(5), c_huge(5);
+    pvector<cd, -1> r(4);
+    // Tiny leading coeff: 1/c4 == inf -> direct division fallback
+    const double s_tiny = 1e-315;
+    c_tiny << 24.0 * s_tiny, -50.0 * s_tiny, 35.0 * s_tiny, -10.0 * s_tiny, s_tiny;
+    Qdyn.set_coeff(c_tiny);
+    Qdyn.find_roots(r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    CHECK_LE(qtest::max_root_rel_error<double>(r, {cd(1.0), cd(2.0), cd(3.0), cd(4.0)}), 1e-12);
+
+    // Huge leading coeff: 1/c4 == 0 -> direct division fallback
+    const double s_huge = 1e305;
+    c_huge << 24.0 * s_huge, -50.0 * s_huge, 35.0 * s_huge, -10.0 * s_huge, s_huge;
+    Qdyn.set_coeff(c_huge);
+    Qdyn.find_roots(r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    CHECK_LE(qtest::max_root_rel_error<double>(r, {cd(1.0), cd(2.0), cd(3.0), cd(4.0)}), 1e-12);
+  }
+
+  // 2. Case 2 d2 ~ 0 complex-factor branch (whichcase == 1 && realcase[1] == 0)
+  //    for both solve_monic (!RealOnly) and solve_monic_real (RealOnly)
+  {
+    quartic<double> Q;
+    Q.set_check_always_d20(true);
+    const double eps_list[] = {0.0, 1e-15, 1e-14, 1e-13, 1e-12, 1e-10};
+    const double del_list[] = {1e-15, 1e-14, 1e-12, 1e-8, 1e-4};
+    for (double eps : eps_list) {
+      for (double del : del_list) {
+        // (x + 1)^4 + 2*eps*(x + 1)^2 + (eps^2 + del^2)
+        const double a = 4.0;
+        const double b = 6.0 + 2.0 * eps;
+        const double c = 4.0 + 4.0 * eps;
+        const double d = 1.0 + 2.0 * eps + eps * eps + del * del;
+        cd r[4];
+        Q.solve_monic(a, b, c, d, r);
+        pvector<cd, 4> rpv;
+        for (int k = 0; k < 4; ++k) rpv.v[k] = r[k];
+        CHECK(qtest::all_roots_finite<double>(rpv));
+        std::array<cd, 5> cc = {cd(d), cd(c), cd(b), cd(a), cd(1.0)};
+        CHECK_LE(qtest::vieta_backward_error<double>(cc, rpv), 1e-11);
+
+        double rr[4];
+        int nr = Q.solve_monic_real(a, b, c, d, rr);
+        if (del >= 1e-4) {
+          CHECK_EQ(nr, 0);
+        } else {
+          CHECK(nr >= 0 && nr <= 4);
+        }
+      }
+    }
+    // Also exercise near-exact d2 == 0 with asymmetric tiny c perturbation favoring whichcase == 1
+    for (int k = -4; k <= 4; ++k) {
+      const double a = 4.0;
+      const double b = 6.0 + 1e-15;
+      const double c = 4.0 + static_cast<double>(k) * 1e-15;
+      const double d = 1.0 + 1e-12;
+      cd r[4];
+      Q.solve_monic(a, b, c, d, r);
+      pvector<cd, 4> rpv;
+      for (int j = 0; j < 4; ++j) rpv.v[j] = r[j];
+      CHECK(qtest::all_roots_finite<double>(rpv));
+      double rr[4];
+      int nr = Q.solve_monic_real(a, b, c, d, rr);
+      CHECK_LE(nr, 4);
+    }
+  }
+
+  // 3. White-box depressed cubic handle_inf edges: Ar == 0 (B = 0) & subnormal Q -> A == 0
+  {
+    quartic<double> Q;
+    double sol = 1.0;
+    QuarticTestAccess::solve_cubic_handle_inf(Q, 0.0, 0.0, sol);
+    CHECK_EQ(sol, 0.0);
+
+    // Non-zero subnormal Q = -1e-320, R = 0 -> sqrt(|Q|)*|Q| underflows to 0 -> A == 0 -> B = 0
+    sol = 1.0;
+    QuarticTestAccess::solve_cubic_handle_inf(Q, 3e-320, 0.0, sol);
+    CHECK_EQ(sol, 0.0);
+
+    // Q = -b/3 = -1e200 < 0, R = c/2 = 1e200
+    sol = 0.0;
+    QuarticTestAccess::solve_cubic_handle_inf(Q, 3e200, 2e200, sol);
+    CHECK(std::isfinite(sol));
+    CHECK_NEAR(sol, -2.0 / 3.0, 1e-12);
+  }
+
+  // 4. White-box calc_phi0 rescaled secondary handle_inf (scaled = 1):
+  //    unscaled gg=b^2/9 overflows -> rescales by cubic_rescal_fact (~3.49e102)
+  //    -> rescaled g~-2.7e200, h~-1.7e300 finite but Q^3/R^2 overflow -> secondary handle_inf!
+  {
+    quartic<double> Q;
+    double phi0 = 0.0;
+    QuarticTestAccess::calc_phi0(Q, 0.0, 1e203, 0.0, 1e305, phi0, 1);
+    CHECK(std::isfinite(phi0));
   }
 }
 

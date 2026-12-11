@@ -30,5 +30,13 @@ tests/test_quartic_batch
 tests/test_quartic_batch_omp
 tests/test_quartic_warm
 tests/test_quartic_real_fastmath
+tests/test_headers_odr
 tests/bench_regression
 tests/cov_*
+tests/ci_*
+tests/san_*
+build/
+coverage.info
+coverage_summary.md
+__pycache__/
+*.pyc

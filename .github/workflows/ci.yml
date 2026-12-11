@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc
+            cxx: g++
+          - name: clang
+            cxx: clang++
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenMP runtime for Clang
+        if: matrix.name == 'clang'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libomp-dev
+
+      - name: Compiler version
+        run: ${{ matrix.cxx }} --version
+
+      - name: Build & run strict -Wall -Wextra -Werror suite (test, test_fastmath, headers/ODR)
+        run: |
+          make CXX="${{ matrix.cxx }}" EXTRA_CXXFLAGS="-Wall -Wextra -Werror" \
+            quartic test test_fastmath test_headers
+
+      - name: Run OpenMP parallel batch tests
+        run: |
+          make CXX="${{ matrix.cxx }}" EXTRA_CXXFLAGS="-Wall -Wextra -Werror" test_omp
+
+      - name: Run SIMD AVX2+FMA and AVX2-without-FMA verification (when supported)
+        run: |
+          if grep -qw avx2 /proc/cpuinfo; then
+            if grep -qw fma /proc/cpuinfo; then
+              ${{ matrix.cxx }} -std=c++17 -O3 -Wall -Wextra -Werror -mavx2 -mfma -fopenmp \
+                -o tests/ci_batch_avx2_fma tests/test_quartic_batch.cpp
+              ./tests/ci_batch_avx2_fma
+
+              ${{ matrix.cxx }} -std=c++17 -O3 -Wall -Wextra -Werror -mavx2 -mfma \
+                -o tests/ci_fast_math_fma tests/test_fast_math_kernels.cpp
+              ./tests/ci_fast_math_fma
+            fi
+
+            ${{ matrix.cxx }} -std=c++17 -O3 -Wall -Wextra -Werror -mavx2 -mno-fma \
+              -o tests/ci_batch_avx2_nofma tests/test_quartic_batch.cpp
+            ./tests/ci_batch_avx2_nofma batch_table1_24_packed_and_mixed_lanes
+            ./tests/ci_batch_avx2_nofma batch_edge_cases_and_case2_simd
+            ./tests/ci_batch_avx2_nofma batch_real_double_contracts_sizes_and_edge_cases
+            ./tests/ci_batch_avx2_nofma batch_float_math_contracts_sizes_and_edge_cases
+          else
+            echo "Runner CPU lacks AVX2; skipping explicit AVX2 execution."
+          fi
+
+      - name: Verify OQS_ENABLE_O6A=0 / OQS_ENABLE_O6B=0 compile-time toggles
+        run: |
+          ${{ matrix.cxx }} -std=c++17 -O3 -Wall -Wextra -Werror \
+            -DOQS_ENABLE_O6A=0 -DOQS_ENABLE_O6B=0 \
+            -o tests/ci_real_no_o6 tests/test_quartic_real.cpp
+          ./tests/ci_real_no_o6 real_table1_and_shared_contracts
+          ./tests/ci_real_no_o6 real_factorization_cases_and_edge_branches
+
+  sanitizers:
+    name: ASan + UBSan
+    runs-on: ubuntu-latest
+    env:
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build & run unit/contract tests under AddressSanitizer & UBSan
+        run: |
+          SAN_FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer"
+          g++ $SAN_FLAGS -o tests/san_pvec tests/test_pvector.cpp
+          g++ $SAN_FLAGS -o tests/san_real tests/test_quartic_real.cpp
+          g++ $SAN_FLAGS -o tests/san_cmplx tests/test_quartic_cmplx.cpp
+          g++ $SAN_FLAGS -o tests/san_warm tests/test_quartic_warm.cpp
+          g++ $SAN_FLAGS -o tests/san_batch tests/test_quartic_batch.cpp
+          g++ $SAN_FLAGS -o tests/san_odr tests/test_odr_a.cpp tests/test_odr_b.cpp
+          ./tests/san_pvec
+          ./tests/san_odr
+          ./tests/san_real
+          ./tests/san_cmplx cmplx_distinct
+          ./tests/san_cmplx cmplx_all_internal
+          ./tests/san_cmplx cmplx_coverage
+          ./tests/san_cmplx o6_cmplx
+          ./tests/san_warm warm_m1
+          ./tests/san_warm warm_rejection
+          ./tests/san_warm warm_bifurcation
+          ./tests/san_warm warm_generic_non_fp
+          ./tests/san_batch batch_table1
+          ./tests/san_batch batch_arbitrary
+          ./tests/san_batch batch_edge
+          ./tests/san_batch batch_omp
+
+  coverage:
+    name: Coverage (GCC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run instrumented coverage suite
+        run: make CXX=g++ coverage
+
+      - name: Aggregate deduplicated header coverage & enforce floor
+        run: |
+          python3 scripts/coverage_report.py \
+            --gcov gcov \
+            --min-total-line-pct 98.0 \
+            --show-uncovered \
+            --markdown-out coverage_summary.md \
+            --lcov-out coverage.info \
+            tests/cov_*.gcno
+          cat coverage_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            coverage.info
+            coverage_summary.md
+
+  cmake-package:
+    name: CMake Header-Only Target & Consumer Packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure, build, and run CTest
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQUARTICPP_BUILD_TESTS=ON \
+            -DQUARTICPP_BUILD_EXAMPLES=ON \
+            -DQUARTICPP_ENABLE_WERROR=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Install header-only package to staging prefix
+        run: cmake --install build --prefix build/install
+
+      - name: Verify external consumer via find_package(quarticpp CONFIG REQUIRED)
+        run: |
+          cmake -S tests/cmake_consumer -B build/consumer_findpkg \
+            -DCMAKE_PREFIX_PATH="$PWD/build/install" \
+            -DUSE_SUBDIRECTORY=OFF
+          cmake --build build/consumer_findpkg
+          ./build/consumer_findpkg/consumer_smoke
+
+      - name: Verify external consumer via add_subdirectory
+        run: |
+          cmake -S tests/cmake_consumer -B build/consumer_subdir \
+            -DUSE_SUBDIRECTORY=ON
+          cmake --build build/consumer_subdir
+          ./build/consumer_subdir/consumer_smoke

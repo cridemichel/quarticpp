@@ -221,6 +221,71 @@ TEST_CASE("pvector_dynamic_memory_and_lifecycle") {
   }
 }
 
+TEST_CASE("pvector_dynamic_arithmetic_and_complex_show") {
+  // Complex pvector has numeric_limits<complex<double>>::digits10 == 0 -> maxdigits <= 0 fallback (32)
+  {
+    pvector<std::complex<double>, 2> z(std::complex<double>(1.0, 2.0),
+                                       std::complex<double>(3.0, -4.0));
+    std::streambuf* old = std::cout.rdbuf();
+    std::ostringstream sink;
+    std::cout.rdbuf(sink.rdbuf());
+    z.show("z=");
+    std::cout.rdbuf(old);
+    CHECK(sink.str().find("z={") != std::string::npos);
+    CHECK_EQ(z.maxdigits, 32);
+  }
+
+  // Runtime-dynamic pvector<double, -1> arithmetic & lazy expression templates (NT < 0 branches)
+  {
+    pvector<double, -1> a(3), b(3), c(3);
+    a << 1.0, 2.0, 3.0;
+    b << 4.0, 5.0, 6.0;
+    c << 1.0, 1.0, 1.0;
+
+    pvector<double, -1> add_e = a.addition(b);
+    pvector<double, -1> sub_e = b.subtraction(a);
+    pvector<double, -1> sc_e = a.vecscal(3.0);
+    pvector<double, -1> mcw = a.mulcw(b);
+    pvector<double, -1> dcw = mcw.divcw(b);
+    pvector<double, -1> crs = a.cross(b);
+
+    CHECK_EQ(add_e[0], 5.0);
+    CHECK_EQ(add_e[2], 9.0);
+    CHECK_EQ(sub_e[0], 3.0);
+    CHECK_EQ(sub_e[2], 3.0);
+    CHECK_EQ(sc_e[1], 6.0);
+    CHECK_EQ(mcw[1], 10.0);
+    CHECK_NEAR(dcw[1], 2.0, 1e-15);
+    CHECK_NEAR(crs[0], -3.0, 1e-15);
+    CHECK_NEAR(crs[1], 6.0, 1e-15);
+    CHECK_NEAR(crs[2], -3.0, 1e-15);
+
+    // Lazy expression templates with NT < 0 (allocates via AnOpV constructor & dot products)
+    pvector<double, -1> lazy_sum = a + b;
+    pvector<double, -1> lazy_scaled = 2.0 * a;
+    pvector<double, -1> lazy_div = (b * 2.0) / 2.0;
+    CHECK_EQ(lazy_sum.size(), 3);
+    CHECK_NEAR(lazy_sum[1], 7.0, 1e-15);
+    CHECK_EQ(lazy_scaled.size(), 3);
+    CHECK_NEAR(lazy_scaled[2], 6.0, 1e-15);
+    CHECK_NEAR(lazy_div[0], 4.0, 1e-15);
+
+    double d1 = (a + b) * (b - a);
+    double d2 = (a + b) * c;
+    double d3 = c * (a + b);
+    CHECK_NEAR(d1, 63.0, 1e-14);
+    CHECK_NEAR(d2, 21.0, 1e-14);
+    CHECK_NEAR(d3, 21.0, 1e-14);
+
+    // Dynamic 2D orto
+    pvector<double, -1> v2(2);
+    v2 << 0.0, 1.0;
+    pvector<double, -1> o2 = v2.orto();
+    CHECK_NEAR(o2.dot(v2), 0.0, 1e-15);
+    CHECK_NEAR(o2.norm(), 1.0, 1e-15);
+  }
+}
+
 int main(int argc, char** argv) {
   return qtest::run_all(argc, argv);
 }

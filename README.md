@@ -83,11 +83,49 @@ All headers are header-only C++17 with zero external dependencies for `float`/`d
 The standalone C++17 test, benchmark, and coverage targets do not require Homebrew, Boost, or GMP:
 
 ```bash
-make test           # Run all unit, contract, stability, warm-start, batch, and (if supported) OpenMP tests
+make test           # Run all unit, contract, stability, warm-start, batch, ODR, and (if supported) OpenMP tests
 make test_fastmath  # Run real solver tests with -DFAST_MATH
 make test_omp       # Run OpenMP parallel batch tests (-fopenmp)
+make test_headers   # Verify standalone self-containment and multi-TU ODR linkage for all headers
+make test_werror    # Run quartic, test, test_fastmath, and test_headers with -Wall -Wextra -Werror
 make bench          # Run the scalar regression benchmark
-make coverage       # Build & run instrumented tests and report gcov coverage (auto-detects AVX2/FMA/OpenMP)
+make coverage       # Build & run instrumented tests and print deduplicated per-header coverage
+```
+
+You can override the compiler or append strict flags directly:
+
+```bash
+make CXX=clang++ EXTRA_CXXFLAGS="-Wall -Wextra -Werror" test test_fastmath test_headers
+```
+
+## Optional CMake Header-Only Integration
+
+An optional `CMakeLists.txt` exports the zero-dependency `quarticpp::quarticpp` C++17 `INTERFACE` target (and an optional `quarticpp::omp` companion target when OpenMP is available).
+
+**Via `FetchContent` or `add_subdirectory`:**
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(quarticpp
+  GIT_REPOSITORY https://github.com/cridemichel/quarticpp.git
+  GIT_TAG master
+)
+FetchContent_MakeAvailable(quarticpp)
+target_link_libraries(your_target PRIVATE quarticpp::quarticpp)
+```
+
+**Install & consume via `find_package`:**
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DQUARTICPP_BUILD_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix /usr/local
+```
+
+```cmake
+find_package(quarticpp CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE quarticpp::quarticpp)
 ```
 
 **Copyright © 2026 Cristiano De Michele**
