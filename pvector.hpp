@@ -710,6 +710,11 @@ public:
 		else
 		  (*this) = alpha*m1*v1 + beta*(*this);
 	  }
+#else
+	(void)m1;
+	(void)v1;
+	(void)alpha;
+	(void)beta;
 #endif
       }
   ntype ranf(void)

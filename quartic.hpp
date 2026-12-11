@@ -2682,7 +2682,8 @@ typename std::conditional<RealOnly, int, void>::type
 quartic<ntype, cmplx, dynamic>::oqs_solve_monic_impl(ntype a, ntype b, ntype c, ntype d, RootOut* roots) const
 {
   ntype l2m[3], d2m[3], res[3], resmin, bl311, dml3l3;
-  ntype phi0, aq, bq, cq, dq, d2, l1, l2, l3, errmin, errv[3], aqv[3], cqv[3], gamma, del2;
+  ntype phi0, aq, bq, cq, dq, d2, l1, l2, l3, errv[3], aqv[3], cqv[3], gamma, del2;
+  ntype errmin = ntype(0.0);
   ntype acx_im = ntype(0.0), bcx_im = ntype(0.0);
   int realcase[2], whichcase, k1, k, kmin, nsol;
   ntype rfactsq, rfact = ntype(1.0);

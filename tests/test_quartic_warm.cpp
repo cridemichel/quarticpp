@@ -1298,7 +1298,7 @@ static void run_warm_benchmark() {
         t_scalar.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count() / static_cast<double>(N));
 
         // Reset hints to base_hints before timing warm pass
-        work_hints = base_hints;
+        std::copy(base_hints.begin(), base_hints.end(), work_hints.begin());
 
         auto t2 = clk::now();
         double acc_w = 0.0;
