@@ -76,7 +76,7 @@ endif
 LIBS=$(HBLIBS) 
 CXXFLAGS= -Wall -Wno-pessimizing-move -std=c++17 -O3 
 CXXFLAGSMP=$(CXXFLAGS) $(HBHDRS)
-HEADERS=./quartic.hpp ./pvector.hpp 
+HEADERS=./quartic.hpp ./pvector.hpp ./quartic_batch.hpp
 LDFLAGS=-lm $(LIBS) 
 all: quartic quartic_mp quartic_cmplx accuracytest statanalysis
 
@@ -96,7 +96,31 @@ statanalysis: statanalysis.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGSMP) $(LDFLAGS) -o statanalysis statanalysis.cpp  
 
 TEST_DEPS = $(HEADERS) tests/test_framework.hpp
-TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector tests/test_fast_math_kernels
+TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector tests/test_fast_math_kernels tests/test_quartic_batch
+
+# Auto-detect host AVX2/FMA support under -march=native for portable coverage
+ifeq ($(findstring sh,$(SHELL)),)
+  DEVNULL := NUL
+else
+  DEVNULL := /dev/null
+endif
+NATIVE_MACROS := $(shell $(CXX) -dM -E -march=native -x c++ $(DEVNULL) 2>$(DEVNULL))
+HAS_NATIVE_AVX2 ?= $(if $(findstring __AVX2__,$(NATIVE_MACROS)),1,0)
+HAS_NATIVE_FMA  ?= $(if $(findstring __FMA__,$(NATIVE_MACROS)),1,0)
+
+COV_FLAGS = -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage
+COV_GCNO = tests/cov_real-test_quartic_real.gcno \
+           tests/cov_real_fm-test_quartic_real.gcno \
+           tests/cov_cmplx-test_quartic_cmplx.gcno \
+           tests/cov_pvec-test_pvector.gcno \
+           tests/cov_fast_math-test_fast_math_kernels.gcno \
+           tests/cov_batch-test_quartic_batch.gcno
+ifeq ($(HAS_NATIVE_FMA),1)
+  COV_GCNO += tests/cov_fast_math_nat-test_fast_math_kernels.gcno
+endif
+ifeq ($(HAS_NATIVE_AVX2),1)
+  COV_GCNO += tests/cov_batch_avx2-test_quartic_batch.gcno
+endif
 
 tests/test_quartic_real: tests/test_quartic_real.cpp $(TEST_DEPS)
 	$(CXX) $(CXXFLAGS) -Wextra -o $@ $<
@@ -110,6 +134,9 @@ tests/test_pvector: tests/test_pvector.cpp $(TEST_DEPS)
 tests/test_fast_math_kernels: tests/test_fast_math_kernels.cpp $(TEST_DEPS)
 	$(CXX) $(CXXFLAGS) -Wextra -o $@ $<
 
+tests/test_quartic_batch: tests/test_quartic_batch.cpp $(TEST_DEPS)
+	$(CXX) $(CXXFLAGS) -Wextra -o $@ $<
+
 tests/test_quartic_real_fastmath: tests/test_quartic_real.cpp $(TEST_DEPS)
 	$(CXX) $(CXXFLAGS) -Wextra -DFAST_MATH -o $@ $<
 
@@ -121,6 +148,7 @@ test: $(TEST_BINS)
 	./tests/test_quartic_cmplx
 	./tests/test_pvector
 	./tests/test_fast_math_kernels
+	./tests/test_quartic_batch
 
 test_fastmath: tests/test_quartic_real_fastmath
 	./tests/test_quartic_real_fastmath
@@ -128,19 +156,29 @@ test_fastmath: tests/test_quartic_real_fastmath
 bench: tests/bench_regression
 	./tests/bench_regression
 
-coverage: $(TEST_DEPS) tests/test_quartic_real.cpp tests/test_quartic_cmplx.cpp tests/test_pvector.cpp tests/test_fast_math_kernels.cpp
+coverage: $(TEST_DEPS) tests/test_quartic_real.cpp tests/test_quartic_cmplx.cpp tests/test_pvector.cpp tests/test_fast_math_kernels.cpp tests/test_quartic_batch.cpp
 	rm -f *.gcda *.gcno *.gcov tests/*.gcda tests/*.gcno tests/*.gcov
-	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -o tests/cov_real tests/test_quartic_real.cpp
-	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -DFAST_MATH -o tests/cov_real_fm tests/test_quartic_real.cpp
-	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -o tests/cov_cmplx tests/test_quartic_cmplx.cpp
-	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -o tests/cov_pvec tests/test_pvector.cpp
-	$(CXX) -Wall -Wextra -Wno-pessimizing-move -std=c++17 -O0 -g --coverage -o tests/cov_fast_math tests/test_fast_math_kernels.cpp
+	$(CXX) $(COV_FLAGS) -o tests/cov_real tests/test_quartic_real.cpp
+	$(CXX) $(COV_FLAGS) -DFAST_MATH -o tests/cov_real_fm tests/test_quartic_real.cpp
+	$(CXX) $(COV_FLAGS) -o tests/cov_cmplx tests/test_quartic_cmplx.cpp
+	$(CXX) $(COV_FLAGS) -o tests/cov_pvec tests/test_pvector.cpp
+	$(CXX) $(COV_FLAGS) -o tests/cov_fast_math tests/test_fast_math_kernels.cpp
+	$(CXX) $(COV_FLAGS) -o tests/cov_batch tests/test_quartic_batch.cpp
 	./tests/cov_real
 	./tests/cov_real_fm
 	./tests/cov_cmplx
 	./tests/cov_pvec
 	./tests/cov_fast_math
-	gcov -b -c tests/cov_real-test_quartic_real.gcno tests/cov_real_fm-test_quartic_real.gcno tests/cov_cmplx-test_quartic_cmplx.gcno tests/cov_pvec-test_pvector.gcno tests/cov_fast_math-test_fast_math_kernels.gcno
+	./tests/cov_batch
+ifeq ($(HAS_NATIVE_FMA),1)
+	$(CXX) $(COV_FLAGS) -march=native -o tests/cov_fast_math_nat tests/test_fast_math_kernels.cpp
+	./tests/cov_fast_math_nat
+endif
+ifeq ($(HAS_NATIVE_AVX2),1)
+	$(CXX) $(COV_FLAGS) -march=native -o tests/cov_batch_avx2 tests/test_quartic_batch.cpp
+	./tests/cov_batch_avx2
+endif
+	gcov -b -c $(COV_GCNO)
 
 clean:
 	rm -f quartic quartic_mp quartic_cmplx accuracytest statanalysis *.o $(BREWINST) \
