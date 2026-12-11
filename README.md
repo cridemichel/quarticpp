@@ -66,6 +66,73 @@ where
 *case* is an integer between 1 and 24, which corresponds to the 24
 cases shown in Table 1 of the ACM paper.
 
+## Headers & Choosing an Entry Point
+
+All headers are header-only C++17 with zero external dependencies for `float`/`double`/`long double`. See [docs/ENTRY_POINTS.md](docs/ENTRY_POINTS.md) for the full decision matrix, copy-paste examples, and verified benchmarks.
+
+| Header / Module | Primary Entry Point(s) | Best For |
+|---|---|---|
+| `quartic.hpp` | `solve_monic`, `solve_monic_real`, `quartic<T>::find_roots`, `find_real_roots` | General scalar real/complex quartics, real-roots-only fast path, and Boost/MPFR multiprecision |
+| `quartic_warm.hpp` | `solve_monic_warm`, `try_solve_monic_warm`, `solve_monic_real_warm`, `QuarticFactorHint` | Serial continuation loops (`N = 1`: ODE/DAE, EDMD, robotics IK, tracking) and hybrid miss-batching |
+| `quartic_batch.hpp` | `solve_batch_double`, `solve_batch_real_double`, `solve_batch_float` | SoA CPU SIMD batches (4-wide FP64 / 8-wide FP32 AVX2+FMA with portable scalar fallback) |
+| `quartic_batch_cmplx.hpp` | `solve_batch_cmplx_double` | 4-wide AVX2+FMA complex-coefficient FP64 SoA batch solver (portable scalar fallback) |
+| `quartic_batch_warm.hpp` | `QuarticBatchWarmHintsDouble`, `solve_batch_warm_double`, `try_solve_batch_warm_double` | 4-wide AVX2+FMA vectorized SoA warm-start batch solver for coupled continuation sweeps |
+| `quartic_batch_omp.hpp` | `solve_batch_{double,real_double,float,cmplx_double}_omp`, `[try_]solve_batch_warm_double_omp` | Opt-in multi-core OpenMP CPU batches (`-fopenmp`) for real, complex, and warm-start batches |
+| `pvector.hpp` | `pvector<T, N>` | Fixed-size / dynamic vector container used by `quartic<T>` |
+| [`python/quarticpp/`](python/README.md) | `solve_batch`, `solve_batch_real`, `solve_batch_cmplx`, `solve_batch_warm`, `try_solve_batch_warm`, `solve_poly`, `WarmHints` | Zero-copy Python/NumPy bindings over a standalone C ABI shared library (`ctypes`) |
+
+## Testing & Coverage
+
+The standalone C++17 test, benchmark, and coverage targets do not require Homebrew, Boost, or GMP:
+
+```bash
+make test           # Run all unit, contract, stability, warm-start, batch, ODR, and (if supported) OpenMP tests
+make test_fastmath  # Run real solver tests with -DFAST_MATH
+make test_omp       # Run OpenMP parallel batch tests (-fopenmp)
+make test_headers   # Verify standalone self-containment and multi-TU ODR linkage for all headers
+make test_werror    # Run quartic, test, test_fastmath, and test_headers with -Wall -Wextra -Werror
+make bench          # Run the scalar regression benchmark
+make coverage       # Build & run instrumented tests and print deduplicated per-header coverage
+make python_lib     # Build the standalone Python/NumPy C ABI shared library
+make python_test    # Build the shared library and run the pytest suite (43 tests)
+```
+
+You can override the compiler or append strict flags directly:
+
+```bash
+make CXX=clang++ EXTRA_CXXFLAGS="-Wall -Wextra -Werror" test test_fastmath test_headers
+```
+
+## Optional CMake Header-Only Integration
+
+An optional `CMakeLists.txt` exports the zero-dependency `quarticpp::quarticpp` C++17 `INTERFACE` target (and an optional `quarticpp::omp` companion target when OpenMP is available).
+
+**Via `FetchContent` or `add_subdirectory`:**
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(quarticpp
+  GIT_REPOSITORY https://github.com/cridemichel/quarticpp.git
+  GIT_TAG master
+)
+FetchContent_MakeAvailable(quarticpp)
+target_link_libraries(your_target PRIVATE quarticpp::quarticpp)
+```
+
+**Install & consume via `find_package`:**
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DQUARTICPP_BUILD_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix /usr/local
+```
+
+```cmake
+find_package(quarticpp CONFIG REQUIRED)
+target_link_libraries(your_target PRIVATE quarticpp::quarticpp)
+```
+
 **Copyright © 2026 Cristiano De Michele**
 
 Permission to make digital or hard copies of all or part of this work for personal or classroom use is granted without fee provided that copies are not made or distributed for profit or commercial advantage and that copies bear this notice and the full citation on the first page. Copyrights for components of this work owned by others than Cristiano De Michele must be honored. Abstracting with credit is permitted. To copy otherwise, or republish, to post on servers or to redistribute to lists, requires prior specific permission and/or a fee. Request permissions from cristiano.demichele@uniroma1.it.
