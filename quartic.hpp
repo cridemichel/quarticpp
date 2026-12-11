@@ -273,6 +273,457 @@ inline double fast_cbrt(double x) noexcept
   return std::copysign(fast_cbrt_nonneg(ax), x);
 }
 
+// Fast IEEE-754 complex arithmetic helpers for std::complex<double> and std::complex<float>.
+// Eliminates libgcc __divdc3 / __muldc3 and libm cabs / csqrt / clog / cexp overhead on the
+// hot normal-exponent path while preserving full overflow/underflow/subnormal/IEEE safety via
+// cold scaled fallbacks. Non-IEEE types (long double, MPFR/MPC) fall back to standard ops.
+template <class C>
+struct fast_ieee_cmplx_traits : std::false_type {};
+
+template <>
+struct fast_ieee_cmplx_traits<std::complex<double>>
+    : std::bool_constant<std::numeric_limits<double>::is_iec559 && sizeof(double) == 8> {
+  using real_type = double;
+  static constexpr double safe_hi = 1e140;
+  static constexpr double safe_lo = 1e-140;
+  static constexpr double safe_hi2 = 1e280;
+  static constexpr double safe_lo2 = 1e-280;
+  static constexpr int sub_shift = 64;
+};
+
+template <>
+struct fast_ieee_cmplx_traits<std::complex<float>>
+    : std::bool_constant<std::numeric_limits<float>::is_iec559 && sizeof(float) == 4> {
+  using real_type = float;
+  static constexpr float safe_hi = 1e16f;
+  static constexpr float safe_lo = 1e-16f;
+  static constexpr float safe_hi2 = 1e32f;
+  static constexpr float safe_lo2 = 1e-32f;
+  static constexpr int sub_shift = 32;
+};
+
+template <class C>
+inline constexpr bool is_fast_ieee_cmplx_v = fast_ieee_cmplx_traits<C>::value;
+
+template <class cmplx, class ntype>
+OQS_ALWAYS_INLINE cmplx cmplx_scale(const cmplx& z, ntype s) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      const R sr = static_cast<R>(s);
+      return cmplx(z.real() * sr, z.imag() * sr);
+    }
+  else
+    {
+      return z * cmplx(s);
+    }
+}
+
+template <class cmplx, class ntype>
+OQS_ALWAYS_INLINE cmplx cmplx_div_real(const cmplx& z, ntype s) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      const R sr = static_cast<R>(s);
+      return cmplx(z.real() / sr, z.imag() / sr);
+    }
+  else
+    {
+      return z / cmplx(s);
+    }
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE cmplx cmplx_mul(const cmplx& a, const cmplx& b) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      const R ar = a.real(), ai = a.imag();
+      const R br = b.real(), bi = b.imag();
+      return cmplx(fma_sub(ar, br, ai * bi), fma_add(ar, bi, ai * br));
+    }
+  else
+    {
+      return a * b;
+    }
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE cmplx cmplx_mul_acc(const cmplx& a, const cmplx& b) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      const R ar = a.real(), ai = a.imag();
+      const R br = b.real(), bi = b.imag();
+      return cmplx(diff_of_products(ar, br, ai, bi), sum_of_products(ar, bi, ai, br));
+    }
+  else
+    {
+      return a * b;
+    }
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE cmplx cmplx_sqr(const cmplx& a) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      const R ar = a.real(), ai = a.imag();
+      return cmplx((ar - ai) * (ar + ai), (ar + ar) * ai);
+    }
+  else
+    {
+      return a * a;
+    }
+}
+
+template <class R>
+OQS_COLD R cmplx_abs_slow(R ar, R ai) noexcept
+{
+  if (ar == R(0) && ai == R(0))
+    return R(0);
+  if (!std::isfinite(ar) || !std::isfinite(ai))
+    {
+      if (std::isinf(ar) || std::isinf(ai))
+        return std::numeric_limits<R>::infinity();
+      return std::numeric_limits<R>::quiet_NaN();
+    }
+  const R hi = (ar > ai) ? ar : ai;
+  const R lo = (ar > ai) ? ai : ar;
+  const R t = lo / hi;
+  return hi * std::sqrt(fma_add(t, t, R(1)));
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE auto cmplx_abs(const cmplx& z) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      constexpr R safe_hi2 = fast_ieee_cmplx_traits<cmplx>::safe_hi2;
+      constexpr R safe_lo2 = fast_ieee_cmplx_traits<cmplx>::safe_lo2;
+      const R zr = z.real();
+      const R zi = z.imag();
+      const R n2 = fma_add(zr, zr, zi * zi);
+      if (OQS_UNLIKELY(!(n2 <= safe_hi2 && n2 >= safe_lo2)))
+        {
+          if (zr == R(0) && zi == R(0))
+            return R(0);
+          return cmplx_abs_slow(std::abs(zr), std::abs(zi));
+        }
+      return std::sqrt(n2);
+    }
+  else
+    {
+      using std::abs;
+      return abs(z);
+    }
+}
+
+template <class R>
+OQS_COLD bool cmplx_abs_gt_slow(std::complex<R> a, std::complex<R> b) noexcept
+{
+  return cmplx_abs_slow(std::abs(a.real()), std::abs(a.imag())) >
+         cmplx_abs_slow(std::abs(b.real()), std::abs(b.imag()));
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE bool cmplx_abs_gt(const cmplx& a, const cmplx& b) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      constexpr R safe_hi2 = fast_ieee_cmplx_traits<cmplx>::safe_hi2;
+      constexpr R safe_lo2 = fast_ieee_cmplx_traits<cmplx>::safe_lo2;
+      const R ar = a.real(), ai = a.imag();
+      const R br = b.real(), bi = b.imag();
+      const R na = fma_add(ar, ar, ai * ai);
+      const R nb = fma_add(br, br, bi * bi);
+      if (OQS_UNLIKELY(!(na <= safe_hi2 && nb <= safe_hi2 && (na >= safe_lo2 || nb >= safe_lo2))))
+        return cmplx_abs_gt_slow(a, b);
+      return na > nb;
+    }
+  else
+    {
+      using std::abs;
+      return abs(a) > abs(b);
+    }
+}
+
+template <class R>
+OQS_COLD std::complex<R> cmplx_inv_slow(std::complex<R> w) noexcept
+{
+  const R wr = w.real(), wi = w.imag();
+  if (!std::isfinite(wr) || !std::isfinite(wi))
+    {
+      if (std::isinf(wr) || std::isinf(wi))
+        return std::complex<R>(R(0), R(0));
+      return std::complex<R>(std::numeric_limits<R>::quiet_NaN(),
+                             std::numeric_limits<R>::quiet_NaN());
+    }
+  const R aw = (std::abs(wr) > std::abs(wi)) ? std::abs(wr) : std::abs(wi);
+  if (aw == R(0))
+    return std::complex<R>(std::numeric_limits<R>::infinity(), R(0));
+  int ew = 0;
+  (void)std::frexp(aw, &ew);
+  const R wsr = std::ldexp(wr, -ew);
+  const R wsi = std::ldexp(wi, -ew);
+  const R inv_n2 = R(1) / fma_add(wsr, wsr, wsi * wsi);
+  return std::complex<R>(std::ldexp(wsr * inv_n2, -ew), std::ldexp(-wsi * inv_n2, -ew));
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE cmplx cmplx_inv(const cmplx& w) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      constexpr R safe_hi2 = fast_ieee_cmplx_traits<cmplx>::safe_hi2;
+      constexpr R safe_lo2 = fast_ieee_cmplx_traits<cmplx>::safe_lo2;
+      const R wr = w.real(), wi = w.imag();
+      const R n2 = fma_add(wr, wr, wi * wi);
+      if (OQS_UNLIKELY(!(n2 <= safe_hi2 && n2 >= safe_lo2)))
+        return cmplx_inv_slow(w);
+      const R inv_n2 = R(1) / n2;
+      return cmplx(wr * inv_n2, -wi * inv_n2);
+    }
+  else
+    {
+      return cmplx(1) / w;
+    }
+}
+
+template <class R>
+OQS_COLD std::complex<R> cmplx_div_slow(std::complex<R> z, std::complex<R> w) noexcept
+{
+  const R zr = z.real(), zi = z.imag();
+  const R wr = w.real(), wi = w.imag();
+  if (!std::isfinite(zr) || !std::isfinite(zi) ||
+      !std::isfinite(wr) || !std::isfinite(wi))
+    {
+      if (std::isfinite(zr) && std::isfinite(zi) && (std::isinf(wr) || std::isinf(wi)))
+        return std::complex<R>(R(0), R(0));
+      return std::complex<R>(std::numeric_limits<R>::quiet_NaN(),
+                             std::numeric_limits<R>::quiet_NaN());
+    }
+  const R aw = (std::abs(wr) > std::abs(wi)) ? std::abs(wr) : std::abs(wi);
+  const R az = (std::abs(zr) > std::abs(zi)) ? std::abs(zr) : std::abs(zi);
+  if (aw == R(0))
+    {
+      if (az == R(0))
+        return std::complex<R>(std::numeric_limits<R>::quiet_NaN(),
+                               std::numeric_limits<R>::quiet_NaN());
+      return std::complex<R>(zr / R(0), zi / R(0));
+    }
+  if (az == R(0))
+    return std::complex<R>(R(0), R(0));
+
+  int ew = 0;
+  (void)std::frexp(aw, &ew);
+  const R wsr = std::ldexp(wr, -ew);
+  const R wsi = std::ldexp(wi, -ew);
+  const R inv_n2 = R(1) / fma_add(wsr, wsr, wsi * wsi);
+
+  int ez = 0;
+  R zsr = zr, zsi = zi;
+  if (az > std::numeric_limits<R>::max() / R(16))
+    {
+      ez = 4;
+      zsr = std::ldexp(zr, -4);
+      zsi = std::ldexp(zi, -4);
+    }
+  else if (az < std::numeric_limits<R>::min() * R(16))
+    {
+      constexpr int sh = fast_ieee_cmplx_traits<std::complex<R>>::sub_shift;
+      ez = -sh;
+      zsr = std::ldexp(zr, sh);
+      zsi = std::ldexp(zi, sh);
+    }
+  const R qr = fma_add(zsr, wsr, zsi * wsi) * inv_n2;
+  const R qi = fma_sub(zsi, wsr, zsr * wsi) * inv_n2;
+  return std::complex<R>(std::ldexp(qr, ez - ew), std::ldexp(qi, ez - ew));
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE cmplx cmplx_div(const cmplx& z, const cmplx& w) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      constexpr R safe_hi2 = fast_ieee_cmplx_traits<cmplx>::safe_hi2;
+      constexpr R safe_lo2 = fast_ieee_cmplx_traits<cmplx>::safe_lo2;
+      const R zr = z.real(), zi = z.imag();
+      const R wr = w.real(), wi = w.imag();
+      const R nw = fma_add(wr, wr, wi * wi);
+      const R nz = fma_add(zr, zr, zi * zi);
+      if (OQS_UNLIKELY(!(nw <= safe_hi2 && nw >= safe_lo2 &&
+                         nz <= safe_hi2 && (nz >= safe_lo2 || (zr == R(0) && zi == R(0))))))
+        return cmplx_div_slow(z, w);
+      const R nr = fma_add(zr, wr, zi * wi);
+      const R ni = fma_sub(zi, wr, zr * wi);
+      return cmplx(nr / nw, ni / nw);
+    }
+  else
+    {
+      return z / w;
+    }
+}
+
+template <class R>
+OQS_COLD std::complex<R> cmplx_sqrt_slow(std::complex<R> z) noexcept
+{
+  const R zr = z.real(), zi = z.imag();
+  if (zr == R(0) && zi == R(0))
+    return std::complex<R>(R(0), zi);
+  if (!std::isfinite(zr) || !std::isfinite(zi))
+    {
+      if (std::isinf(zi))
+        return std::complex<R>(std::numeric_limits<R>::infinity(), zi);
+      if (std::isinf(zr))
+        {
+          if (zr < R(0))
+            return std::complex<R>(std::isnan(zi) ? zi : R(0),
+                                   std::copysign(std::numeric_limits<R>::infinity(), zi));
+          return std::complex<R>(std::numeric_limits<R>::infinity(),
+                                 std::isnan(zi) ? zi : std::copysign(R(0), zi));
+        }
+      return std::complex<R>(std::numeric_limits<R>::quiet_NaN(),
+                             std::numeric_limits<R>::quiet_NaN());
+    }
+  const R az = (std::abs(zr) > std::abs(zi)) ? std::abs(zr) : std::abs(zi);
+  int e = 0;
+  (void)std::frexp(az, &e);
+  const int k = e / 2;
+  const R zsr = std::ldexp(zr, -2 * k);
+  const R zsi = std::ldexp(zi, -2 * k);
+  const R r = std::sqrt(fma_add(zsr, zsr, zsi * zsi));
+  if (zsr >= R(0))
+    {
+      const R u = std::sqrt(R(0.5) * (r + zsr));
+      return std::complex<R>(std::ldexp(u, k), std::ldexp((R(0.5) * zsi) / u, k));
+    }
+  const R v_abs = std::sqrt(R(0.5) * (r - zsr));
+  return std::complex<R>(std::ldexp((R(0.5) * std::abs(zsi)) / v_abs, k),
+                         std::ldexp(std::copysign(v_abs, zsi), k));
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE cmplx cmplx_sqrt(const cmplx& z) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (is_fast_ieee_cmplx_v<cmplx>)
+    {
+      using R = typename fast_ieee_cmplx_traits<cmplx>::real_type;
+      constexpr R safe_hi2 = fast_ieee_cmplx_traits<cmplx>::safe_hi2;
+      constexpr R safe_lo2 = fast_ieee_cmplx_traits<cmplx>::safe_lo2;
+      const R zr = z.real(), zi = z.imag();
+      const R n2 = fma_add(zr, zr, zi * zi);
+      if (OQS_UNLIKELY(!(n2 <= safe_hi2 && n2 >= safe_lo2)))
+        return cmplx_sqrt_slow(z);
+      const R r = std::sqrt(n2);
+      if (zr >= R(0))
+        {
+          const R u = std::sqrt(R(0.5) * (r + zr));
+          return cmplx(u, (R(0.5) * zi) / u);
+        }
+      else
+        {
+          const R v_abs = std::sqrt(R(0.5) * (r - zr));
+          return cmplx((R(0.5) * std::abs(zi)) / v_abs, std::copysign(v_abs, zi));
+        }
+    }
+  else
+    {
+      using std::sqrt;
+      return sqrt(z);
+    }
+}
+
+// Fast principal complex cube root for normal IEEE double inputs (|w|^2 in [1e-280, 1e280]).
+// Avoids libm clog/cexp/atan2/sincos completely via fast_cbrt_nonneg + fast_cos_acos3_poly
+// and the cancellation-free identity sin(alpha) = sin(3*alpha) / (4*cos^2(alpha) - 1).
+OQS_ALWAYS_INLINE std::complex<double> cmplx_cbrt_double_normal(double wr, double wi, double r) noexcept
+{
+  const double ar = std::abs(wr), ai = std::abs(wi);
+  const double inv_r = 1.0 / r;
+  double t = ar * inv_r;
+  if (t > 1.0)
+    t = 1.0;
+  const double u = ai * inv_r;
+  const double r3 = fast_cbrt_nonneg(r);
+  const double ca = fast_cos_acos3_poly(t);
+  const double sa = u / fma_sub(4.0 * ca, ca, 1.0);
+  constexpr double kHalfSqrt3 = 0.86602540378443864676372317075294;
+  double c_phi, s_phi;
+  if (wr >= 0.0)
+    {
+      c_phi = ca;
+      s_phi = std::copysign(sa, wi);
+    }
+  else
+    {
+      c_phi = fma_add(kHalfSqrt3, sa, 0.5 * ca);
+      s_phi = std::copysign(fma_sub(kHalfSqrt3, ca, 0.5 * sa), wi);
+    }
+  return std::complex<double>(r3 * c_phi, r3 * s_phi);
+}
+
+OQS_COLD inline std::complex<double> cmplx_cbrt_slow_double(std::complex<double> w) noexcept
+{
+  const double wr = w.real(), wi = w.imag();
+  if (wr == 0.0 && wi == 0.0)
+    return std::complex<double>(0.0, 0.0);
+  if (!std::isfinite(wr) || !std::isfinite(wi))
+    {
+      if (std::isnan(wr) || std::isnan(wi))
+        return std::complex<double>(std::numeric_limits<double>::quiet_NaN(),
+                                    std::numeric_limits<double>::quiet_NaN());
+      return std::complex<double>(std::numeric_limits<double>::infinity(),
+                                  std::numeric_limits<double>::infinity());
+    }
+  const double aw = (std::abs(wr) > std::abs(wi)) ? std::abs(wr) : std::abs(wi);
+  int e = 0;
+  (void)std::frexp(aw, &e);
+  const int k = e / 3;
+  const double wsr = std::ldexp(wr, -3 * k);
+  const double wsi = std::ldexp(wi, -3 * k);
+  const double rs = std::sqrt(fma_add(wsr, wsr, wsi * wsi));
+  const std::complex<double> res = cmplx_cbrt_double_normal(wsr, wsi, rs);
+  return std::complex<double>(std::ldexp(res.real(), k), std::ldexp(res.imag(), k));
+}
+
+template <class cmplx>
+OQS_ALWAYS_INLINE cmplx cmplx_cbrt(const cmplx& w) noexcept(is_fast_ieee_cmplx_v<cmplx>)
+{
+  if constexpr (std::is_same_v<cmplx, std::complex<double>> && is_fast_ieee_cmplx_v<cmplx>)
+    {
+      constexpr double safe_hi2 = fast_ieee_cmplx_traits<cmplx>::safe_hi2;
+      constexpr double safe_lo2 = fast_ieee_cmplx_traits<cmplx>::safe_lo2;
+      const double wr = w.real(), wi = w.imag();
+      const double n2 = fma_add(wr, wr, wi * wi);
+      if (OQS_UNLIKELY(!(n2 <= safe_hi2 && n2 >= safe_lo2)))
+        return cmplx_cbrt_slow_double(w);
+      return cmplx_cbrt_double_normal(wr, wi, std::sqrt(n2));
+    }
+  else if constexpr (std::is_same_v<cmplx, std::complex<float>> &&
+                     is_fast_ieee_cmplx_v<std::complex<double>>)
+    {
+      const std::complex<double> wd(static_cast<double>(w.real()), static_cast<double>(w.imag()));
+      const std::complex<double> rd = cmplx_cbrt(wd);
+      return cmplx(static_cast<float>(rd.real()), static_cast<float>(rd.imag()));
+    }
+  else
+    {
+      using std::exp;
+      using std::log;
+      return exp(log(w) / cmplx(3));
+    }
+}
+
 } // namespace oqs_detail
 using namespace std;
 
@@ -331,18 +782,18 @@ public:
         }
       else
         {
-          const cmplx inv_c4 = cmplx(1.0) / coeffc.v[n];
+          const cmplx inv_c4 = oqs_detail::cmplx_inv(coeffc.v[n]);
           if (isinf(inv_c4.real()) || isinf(inv_c4.imag()) ||
               isnan(inv_c4.real()) || isnan(inv_c4.imag()) ||
               inv_c4 == cmplx(0.0))
             {
               for (int i=0; i < n; ++i)
-                cmonc.v[i] = coeffc.v[i] / coeffc.v[n];
+                cmonc.v[i] = oqs_detail::cmplx_div(coeffc.v[i], coeffc.v[n]);
             }
           else
             {
               for (int i=0; i < n; ++i)
-                cmonc.v[i] = coeffc.v[i] * inv_c4;
+                cmonc.v[i] = oqs_detail::cmplx_mul(coeffc.v[i], inv_c4);
             }
         }
     }
@@ -413,18 +864,18 @@ public:
         }
       else
         {
-          const cmplx inv_c4 = cmplx(1.0) / coeffc.v[n];
+          const cmplx inv_c4 = oqs_detail::cmplx_inv(coeffc.v[n]);
           if (isinf(inv_c4.real()) || isinf(inv_c4.imag()) ||
               isnan(inv_c4.real()) || isnan(inv_c4.imag()) ||
               inv_c4 == cmplx(0.0))
             {
               for (int i=0; i < n; ++i)
-                cmonc.v[i] = coeffc.v[i] / coeffc.v[n];
+                cmonc.v[i] = oqs_detail::cmplx_div(coeffc.v[i], coeffc.v[n]);
             }
           else
             {
               for (int i=0; i < n; ++i)
-                cmonc.v[i] = coeffc.v[i] * inv_c4;
+                cmonc.v[i] = oqs_detail::cmplx_mul(coeffc.v[i], inv_c4);
             }
         }
     }
@@ -511,7 +962,7 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
     {
       if (x == cmplx(0))
         return ntype(1);
-      ntype inv = ntype(1) / abs(x);
+      ntype inv = ntype(1) / oqs_detail::cmplx_abs(x);
       return isinf(inv) ? maxf : inv;
     }
   inline ntype oqs_calc_err_ldlt(ntype b, ntype c, ntype d,
@@ -541,9 +992,10 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
                                        cmplx d2, cmplx l1, cmplx l2, cmplx l3)
     {
       /* Eqs. (29) and (30) in the manuscript */
-      ntype sum = abs((d2 + l1*l1 + cmplx(2.0)*l3) - b) * inv_b;
-      sum += abs((cmplx(2.0)*d2*l2 + cmplx(2.0)*l1*l3) - c) * inv_c;
-      sum += abs((d2*l2*l2 + l3*l3) - d) * inv_d;
+      const cmplx d2l2 = oqs_detail::cmplx_mul(d2, l2);
+      ntype sum = oqs_detail::cmplx_abs((d2 + oqs_detail::cmplx_sqr(l1) + oqs_detail::cmplx_scale(l3, ntype(2.0))) - b) * inv_b;
+      sum += oqs_detail::cmplx_abs(oqs_detail::cmplx_scale(d2l2 + oqs_detail::cmplx_mul(l1, l3), ntype(2.0)) - c) * inv_c;
+      sum += oqs_detail::cmplx_abs((oqs_detail::cmplx_mul(d2l2, l2) + oqs_detail::cmplx_sqr(l3)) - d) * inv_d;
       return sum;
     }
   inline ntype oqs_calc_err_abc_cmplx(cmplx a, cmplx b, cmplx c,
@@ -551,16 +1003,16 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
                                       cmplx aq, cmplx bq, cmplx cq, cmplx dq)
     {
       /* Eqs. (48)-(51) in the manuscript */
-      ntype sum = abs((bq*cq + aq*dq) - c) * inv_c;
-      sum += abs((bq + aq*cq + dq) - b) * inv_b;
-      sum += abs((aq + cq) - a) * inv_a;
+      ntype sum = oqs_detail::cmplx_abs((oqs_detail::cmplx_mul(bq, cq) + oqs_detail::cmplx_mul(aq, dq)) - c) * inv_c;
+      sum += oqs_detail::cmplx_abs((bq + oqs_detail::cmplx_mul(aq, cq) + dq) - b) * inv_b;
+      sum += oqs_detail::cmplx_abs((aq + cq) - a) * inv_a;
       return sum;
     }
 
   inline ntype oqs_calc_err_d_ccmplx(ntype errmin, cmplx d, ntype inv_d, cmplx bq, cmplx dq)
     {
       /* Eqs. (68) and (69) in the manuscript */
-      return abs(bq*dq - d) * inv_d + errmin;
+      return oqs_detail::cmplx_abs(oqs_detail::cmplx_mul(bq, dq) - d) * inv_d + errmin;
     }
 
   inline ntype oqs_calc_err_abcd_ccmplx(cmplx a, cmplx b, cmplx c, cmplx d,
@@ -568,10 +1020,10 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
                                         cmplx aq, cmplx bq, cmplx cq, cmplx dq)
     {
       /* Eqs. (68) and (69) in the manuscript */
-      ntype sum = abs(bq*dq - d) * inv_d;
-      sum += abs((bq*cq + aq*dq) - c) * inv_c;
-      sum += abs((bq + aq*cq + dq) - b) * inv_b;
-      sum += abs((aq + cq) - a) * inv_a;
+      ntype sum = oqs_detail::cmplx_abs(oqs_detail::cmplx_mul(bq, dq) - d) * inv_d;
+      sum += oqs_detail::cmplx_abs((oqs_detail::cmplx_mul(bq, cq) + oqs_detail::cmplx_mul(aq, dq)) - c) * inv_c;
+      sum += oqs_detail::cmplx_abs((bq + oqs_detail::cmplx_mul(aq, cq) + dq) - b) * inv_b;
+      sum += oqs_detail::cmplx_abs((aq + cq) - a) * inv_a;
       return sum;
     }
 
@@ -924,16 +1376,16 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 {
   /* find analytically the dominant root of a depressed cubic x^3+b*x+c 
    * where coefficients b and c are large (see sec. 2.2 in the manuscript) */ 
-  cmplx asol[3], Am, Ap, ApB, AmB, Q, R, A, B, QR, QRSQ, KK, RQ;
+  cmplx asol[3], ApB, AmB, Q, R, A, B, QR, QRSQ, KK, RQ;
   const ntype PI2=pigr/2.0, TWOPI=2.0*pigr;
   ntype theta, sqrtQr, Ar, Br, QRr, QRSQr, KKr, RQr;
-  const ntype sqrt3=sqrt(3.0)/2.0;
+  const ntype sqrt3=sqrt(ntype(3.0))/ntype(2.0);
   int arereal=0;
-  Q = -b/cmplx(3.0);
-  R = cmplx(0.5)*c;
+  Q = oqs_detail::cmplx_div_real(-b, ntype(3.0));
+  R = oqs_detail::cmplx_scale(c, ntype(0.5));
   if (R==cmplx(0))
     {
-      sol=sqrt(-b);
+      sol=oqs_detail::cmplx_sqrt(-b);
       return;
     }
   if (Q.imag()==0 && R.imag()==0)
@@ -948,35 +1400,35 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     {
       if (abs(Q.real()) < abs(R.real()))
         {
-          QRr=cmplx(Q/R).real();
+          QRr=Q.real()/R.real();
           QRSQr=QRr*QRr; 
-          KKr=1.0 - Q.real()*QRSQr;
+          KKr=ntype(1.0) - Q.real()*QRSQr;
         }
       else
         {
-          RQr = cmplx(R/Q).real();
-          KKr = copysign(ntype(1.0),ntype(Q.real()))*(RQr*RQr/Q.real()-1.0);
+          RQr = R.real()/Q.real();
+          KKr = copysign(ntype(1.0),ntype(Q.real()))*(RQr*RQr/Q.real()-ntype(1.0));
         }
 
-      if (KKr < 0.0)
+      if (KKr < ntype(0.0))
         {
           sqrtQr=sqrt(Q.real());
           theta = acos((R.real()/abs(Q.real()))/sqrtQr);
           if (theta < PI2) 
-            sol = -2.0*sqrtQr*cos(theta/3.0);
+            sol = -ntype(2.0)*sqrtQr*cos(theta/ntype(3.0));
           else 
-            sol = -2.0*sqrtQr*cos((theta+TWOPI)/3.0);
+            sol = -ntype(2.0)*sqrtQr*cos((theta+TWOPI)/ntype(3.0));
         }
       else
         {
           if (abs(Q.real()) < abs(R.real()))
-            Ar = -copysign(ntype(1.0),ntype(R.real()))*cbrt(abs(R.real())*(1.0+sqrt(KKr)));
+            Ar = -copysign(ntype(1.0),ntype(R.real()))*cbrt(abs(R.real())*(ntype(1.0)+sqrt(KKr)));
           else
             {
               Ar = -copysign(ntype(1.0),ntype(R.real()))*cbrt(abs(R.real())+sqrt(abs(Q.real()))*abs(Q.real())*sqrt(KKr));
             }
-          if (Ar==0.0)
-            Br=0.0;
+          if (Ar==ntype(0.0))
+            Br=ntype(0.0);
           else
             Br = Q.real()/Ar;
           if (Q.real() < ntype(0.0) && Ar != ntype(0.0))
@@ -993,54 +1445,47 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     }
   else
     {
-      if (abs(Q) < abs(R))
+      if (oqs_detail::cmplx_abs_gt(R, Q))
         {
-          QR=Q/R;
-          QRSQ=QR*QR; 
-          KK=cmplx(1.0) - Q*QRSQ;
-          cmplx sKK = sqrt(KK);
-          cmplx logR = log(R);
-          Ap = -exp((logR + log(cmplx(1.0)+sKK))/cmplx(3.0));
-          Am = -exp((logR + log(cmplx(1.0)-sKK))/cmplx(3.0));
-          if (abs(Ap) > abs(Am))
-            A = Ap;
-          else
-            {
-              A = Am;
-            }
+          QR=oqs_detail::cmplx_div(Q, R);
+          QRSQ=oqs_detail::cmplx_sqr(QR); 
+          KK=cmplx(ntype(1.0)) - oqs_detail::cmplx_mul(Q, QRSQ);
+          cmplx sKK = oqs_detail::cmplx_sqrt(KK);
+          cmplx w1 = (sKK.real() >= ntype(0.0)) ? (cmplx(ntype(1.0)) + sKK) : (cmplx(ntype(1.0)) - sKK);
+          A = -oqs_detail::cmplx_mul(oqs_detail::cmplx_cbrt(R), oqs_detail::cmplx_cbrt(w1));
         }
       else
         {
           // Avoid overflowing Q^3: factor (R +- sqrt(R^2 - Q^3))^(1/3) = sqrt(Q) * (r_scaled +- sqrt(KK))^(1/3)
           // where r_scaled = (R/Q)/sqrt(Q) and KK = (R/Q)^2/Q - 1 are O(1).
-          RQ = R/Q;
-          cmplx sqrtQ = sqrt(Q);
-          cmplx r_scaled = RQ / sqrtQ;
-          KK = RQ*(RQ/Q) - cmplx(1.0);
-          cmplx sKK = sqrt(KK);
-          Ap = -sqrtQ * exp(log(r_scaled + sKK)/cmplx(3.0));
-          Am = -sqrtQ * exp(log(r_scaled - sKK)/cmplx(3.0));
-          if (abs(Ap) > abs(Am))
-            A = Ap;
-          else
-            {
-              A = Am;
-            }
+          RQ = oqs_detail::cmplx_div(R, Q);
+          cmplx sqrtQ = oqs_detail::cmplx_sqrt(Q);
+          cmplx r_scaled = oqs_detail::cmplx_div(RQ, sqrtQ);
+          KK = oqs_detail::cmplx_mul(RQ, oqs_detail::cmplx_div(RQ, Q)) - cmplx(ntype(1.0));
+          cmplx sKK = oqs_detail::cmplx_sqrt(KK);
+          const ntype dot = oqs_detail::fma_add(r_scaled.real(), sKK.real(), r_scaled.imag() * sKK.imag());
+          cmplx w1 = (dot >= ntype(0.0)) ? (r_scaled + sKK) : (r_scaled - sKK);
+          A = -oqs_detail::cmplx_mul(sqrtQ, oqs_detail::cmplx_cbrt(w1));
         }
       if (A==cmplx(0.0))
         B=cmplx(0.0);
       else
-        B = Q/A;
-      sol = A+B;
+        B = oqs_detail::cmplx_div(Q, A);
       ApB=A+B;
       AmB=A-B;
       asol[0] = ApB; /* this is always largest root even if A=B */
-      asol[1] = -cmplx(0.5)*ApB + I*sqrt3*(AmB);
-      asol[2] = -cmplx(0.5)*ApB - I*sqrt3*(AmB);
+      const cmplx half_ApB = oqs_detail::cmplx_scale(ApB, ntype(-0.5));
+      cmplx i_s3_AmB;
+      if constexpr (oqs_detail::is_fast_ieee_cmplx_v<cmplx>)
+        i_s3_AmB = cmplx(-sqrt3 * AmB.imag(), sqrt3 * AmB.real());
+      else
+        i_s3_AmB = I * cmplx(sqrt3) * AmB;
+      asol[1] = half_ApB + i_s3_AmB;
+      asol[2] = half_ApB - i_s3_AmB;
       sol=asol[0];
-      if (abs(sol) < abs(asol[1]))
+      if (oqs_detail::cmplx_abs_gt(asol[1], sol))
         sol=asol[1];
-      if (abs(sol) < abs(asol[2]))
+      if (oqs_detail::cmplx_abs_gt(asol[2], sol))
         sol=asol[2];
     }
 }
@@ -1048,76 +1493,61 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 {
   /* find analytically the dominant root of a depressed cubic x^3+b*x+c 
    * (see sec. 2.2 in the manuscript) */ 
-  cmplx K, Q, R, Q3, R2, A, B, Ap, Am, asol[3], ApB, AmB;
-  int arereal=0;
-  ntype theta, Q3r, R2r, sqrtQr, Ar, Br;
-  const ntype sqrt3=sqrt(3.0)/2.0;
-  Q = -b/cmplx(3.0);
-  R = cmplx(0.5)*c;
-  if (abs(Q) > maxf3 || abs(R) > maxf2)
+  cmplx K, Q, R, Q3, R2, A, B, asol[3], ApB, AmB;
+  ntype sqrt3;
+  if constexpr (std::is_same_v<ntype, double>)
+    sqrt3 = 0.86602540378443864676372317075294;
+  else if constexpr (std::is_same_v<ntype, float>)
+    sqrt3 = 0.86602540378443864676f;
+  else
+    sqrt3 = sqrt(ntype(3.0)) / ntype(2.0);
+  if constexpr (oqs_detail::is_fast_ieee_cmplx_v<cmplx>)
+    Q = oqs_detail::cmplx_scale(b, -ntype(1.0) / ntype(3.0));
+  else
+    Q = oqs_detail::cmplx_div_real(-b, ntype(3.0));
+  R = oqs_detail::cmplx_scale(c, ntype(0.5));
+  if (OQS_UNLIKELY(abs(Q.real()) + abs(Q.imag()) > maxf3 ||
+                   abs(R.real()) + abs(R.imag()) > maxf2))
     {
-      oqs_solve_cubic_analytic_depressed_handle_inf_cmplx(b, c, sol);
+      if (oqs_detail::cmplx_abs(Q) > maxf3 || oqs_detail::cmplx_abs(R) > maxf2)
+        {
+          oqs_solve_cubic_analytic_depressed_handle_inf_cmplx(b, c, sol);
+          return;
+        }
+    }
+  if (OQS_UNLIKELY(Q.imag()==ntype(0) && R.imag()==ntype(0)))
+    {
+      ntype solr = ntype(0);
+      oqs_solve_cubic_analytic_depressed(b.real(), c.real(), solr);
+      sol = cmplx(solr, ntype(0));
       return;
     }
-  if (Q.imag()==0 && R.imag()==0)
-    {
-      arereal=1;
-      Q3r = cmplx(Sqr(Q)*Q).real();
-      R2r = cmplx(Sqr(R)).real();
-    }
+  Q3 = oqs_detail::cmplx_mul(oqs_detail::cmplx_sqr(Q), Q);
+  R2 = oqs_detail::cmplx_sqr(R);
+  K = oqs_detail::cmplx_sqrt(R2 - Q3);
+  const ntype dot = oqs_detail::fma_add(R.real(), K.real(), R.imag() * K.imag());
+  const cmplx w = (dot >= ntype(0.0)) ? (R + K) : (R - K);
+  A = -oqs_detail::cmplx_cbrt(w);
+  if (A==cmplx(0.0))
+    B=cmplx(0.0);
   else
-    {
-      arereal=0;
-      Q3 = Sqr(Q)*Q;
-      R2 = Sqr(R);
-    }
-  if (arereal)
-    {
-      if (R2r < Q3r)
-        {
-          theta = acos(R.real()/sqrt(Q3r));
-          sqrtQr=-2.0*sqrt(Q.real());
-          if (theta < pigr/2) 
-            sol = sqrtQr*cos(theta/3.0);
-          else 
-            sol = sqrtQr*cos((theta+2.0*pigr)/3.0);
-        }
-      else
-        {
-          Ar = -copysign(ntype(1.0),ntype(R.real()))*cbrt(abs(R.real()) + sqrt(R2r - Q3r));
-          if (Ar==0.0)
-            Br=0.0;
-          else
-            Br = Q.real()/Ar;
-          sol = Ar+Br; /* this is always largest root even if A=B */
-        }
-    }
+    B = oqs_detail::cmplx_div(Q, A);
+  ApB=A+B;
+  AmB=A-B;
+  asol[0] = ApB; /* this is always largest root even if A=B */
+  const cmplx half_ApB = oqs_detail::cmplx_scale(ApB, ntype(-0.5));
+  cmplx i_s3_AmB;
+  if constexpr (oqs_detail::is_fast_ieee_cmplx_v<cmplx>)
+    i_s3_AmB = cmplx(-sqrt3 * AmB.imag(), sqrt3 * AmB.real());
   else
-    {
-      K=sqrt(R2 - Q3);
-      Ap = -exp(log(R + K)/cmplx(3.0));
-      Am = -exp(log(R - K)/cmplx(3.0));
-      //Ap = -pow(R + K,1.0/3.0);
-      //Am = -pow(R - K,1.0/3.0);
-      if (abs(Ap) > abs(Am))
-        A=Ap;
-      else 
-        A=Am;
-      if (A==cmplx(0.0))
-        B=0.0;
-      else
-        B = Q/A;
-      ApB=A+B;
-      AmB=A-B;
-      asol[0] = ApB; /* this is always largest root even if A=B */
-      asol[1] = -cmplx(0.5)*ApB + I*sqrt3*(AmB);
-      asol[2] = -cmplx(0.5)*ApB - I*sqrt3*(AmB);
-      sol=asol[0];
-      if (abs(sol) < abs(asol[1]))
-        sol=asol[1];
-      if (abs(sol) < abs(asol[2]))
-        sol=asol[2];
-    }
+    i_s3_AmB = I * cmplx(sqrt3) * AmB;
+  asol[1] = half_ApB + i_s3_AmB;
+  asol[2] = half_ApB - i_s3_AmB;
+  sol=asol[0];
+  if (oqs_detail::cmplx_abs_gt(asol[1], sol))
+    sol=asol[1];
+  if (oqs_detail::cmplx_abs_gt(asol[2], sol))
+    sol=asol[2];
 }
 
 
@@ -1217,44 +1647,56 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   int iter;
 
   /* eq. (87) */ 
-  if (a.imag()==0 && b.imag()==0)
+  if (a.imag()==ntype(0) && b.imag()==ntype(0))
     {
-      diskrr=cmplx(cmplx(9.0)*a*a-cmplx(24.0)*b).real();                    
-      if(diskrr > 0.0)
+      diskrr=oqs_detail::fma_sub(ntype(9.0)*a.real(), a.real(), ntype(24.0)*b.real());                    
+      if(diskrr > ntype(0.0))
         { 
           diskrr=sqrt(diskrr);
-          if(a.real() > 0.0)
-            s=-2.0*b.real()/(3.0*a.real()+diskrr);                     
+          if(a.real() > ntype(0.0))
+            s=-ntype(2.0)*b.real()/(ntype(3.0)*a.real()+diskrr);                     
           else
-            s=-2.0*b.real()/(3.0*a.real()-diskrr);                      
+            s=-ntype(2.0)*b.real()/(ntype(3.0)*a.real()-diskrr);                      
         }
       else
         {      
-          s=-a.real()/4.0;                                    
+          s=-a.real()/ntype(4.0);                                    
         }
     }
   else
     {
-      diskr=sqrt(cmplx(9.0)*a*a-cmplx(24.0)*b);                    
-      sp = -cmplx(3.0)*a+diskr;
-      sm = -cmplx(3.0)*a-diskr;
-      if (abs(sp) > abs(sm))
-        s = cmplx(2.0)*b/sp;
-      else
-        s = cmplx(2.0)*b/sm;
+      diskr=oqs_detail::cmplx_sqrt(oqs_detail::cmplx_scale(oqs_detail::cmplx_sqr(a), ntype(9.0)) -
+                                   oqs_detail::cmplx_scale(b, ntype(24.0)));                    
+      const cmplx m3a = oqs_detail::cmplx_scale(a, ntype(-3.0));
+      sp = m3a+diskr;
+      sm = m3a-diskr;
+      s = oqs_detail::cmplx_div(oqs_detail::cmplx_scale(b, ntype(2.0)),
+                                oqs_detail::cmplx_abs_gt(sp, sm) ? sp : sm);
     }
   /* eqs. (83) */
-  aq=a+cmplx(4.0)*s;                                      
-  bq=b+cmplx(3.0)*s*(a+cmplx(2.0)*s);                              
-  cq=c+s*(cmplx(2.0)*b+s*(cmplx(3.0)*a+cmplx(4.0)*s));                      
-  dq=d+s*(c+s*(b+s*(a+s)));                      
-  gg=bq*bq/cmplx(9.0);
-  hh=aq*cq;      
-  g=hh-cmplx(4.0)*dq-cmplx(3.0)*gg;                       /* eq. (85) */                             
-  h=(cmplx(8.0)*dq+hh-cmplx(2.0)*gg)*bq/cmplx(3.0)-cq*cq-dq*aq*aq; /* eq. (86) */         
+  aq=a+oqs_detail::cmplx_scale(s, ntype(4.0));                                      
+  bq=b+oqs_detail::cmplx_mul(oqs_detail::cmplx_scale(s, ntype(3.0)),
+                             a+oqs_detail::cmplx_scale(s, ntype(2.0)));                              
+  cq=c+oqs_detail::cmplx_mul(s, oqs_detail::cmplx_scale(b, ntype(2.0)) +
+                                oqs_detail::cmplx_mul(s, oqs_detail::cmplx_scale(a, ntype(3.0)) +
+                                                         oqs_detail::cmplx_scale(s, ntype(4.0))));                      
+  dq=d+oqs_detail::cmplx_mul(s, c+oqs_detail::cmplx_mul(s, b+oqs_detail::cmplx_mul(s, a+s)));                      
+  if constexpr (oqs_detail::is_fast_ieee_cmplx_v<cmplx>)
+    gg=oqs_detail::cmplx_scale(oqs_detail::cmplx_sqr(bq), ntype(1.0) / ntype(9.0));
+  else
+    gg=oqs_detail::cmplx_div_real(oqs_detail::cmplx_sqr(bq), ntype(9.0));
+  hh=oqs_detail::cmplx_mul(aq, cq);      
+  g=hh-oqs_detail::cmplx_scale(dq, ntype(4.0))-oqs_detail::cmplx_scale(gg, ntype(3.0)); /* eq. (85) */                             
+  {
+    const cmplx hnum = oqs_detail::cmplx_mul(oqs_detail::cmplx_scale(dq, ntype(8.0))+hh-oqs_detail::cmplx_scale(gg, ntype(2.0)), bq);
+    const cmplx hterm = oqs_detail::is_fast_ieee_cmplx_v<cmplx>
+                            ? oqs_detail::cmplx_scale(hnum, ntype(1.0) / ntype(3.0))
+                            : oqs_detail::cmplx_div_real(hnum, ntype(3.0));
+    h = hterm - oqs_detail::cmplx_sqr(cq) - oqs_detail::cmplx_mul(dq, oqs_detail::cmplx_sqr(aq)); /* eq. (86) */
+  }
   oqs_solve_cubic_analytic_depressed_cmplx(g, h, rmax);
-  if (isnan(rmax.real()) || isinf(rmax.real())||
-      isnan(rmax.imag()) || isinf(rmax.imag()))
+  if (OQS_UNLIKELY(isnan(rmax.real()) || isinf(rmax.real()) ||
+                   isnan(rmax.imag()) || isinf(rmax.imag())))
     {
       oqs_solve_cubic_analytic_depressed_handle_inf_cmplx(g, h, rmax);
       if ((isnan(rmax.real()) || isinf(rmax.real())||
@@ -1263,55 +1705,57 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
           // try harder: rescale also the depressed cubic if quartic has been already rescaled
           rfact = cubic_rescal_fact;
           rfactsq = rfact*rfact;
-          dqss = dq/rfactsq;
-          aqs = aq/rfact;
-          bqs = bq/rfact;
-          cqs = cq/rfact;
-          ggss=bqs*bqs/cmplx(9.0);
-          hhss=aqs*cqs;  
-          g=hhss-cmplx(4.0)*dqss-cmplx(3.0)*ggss;                       
-          h=(cmplx(8.0)*dqss+hhss-cmplx(2.0)*ggss)*bqs/cmplx(3.0)-cqs*(cqs/rfact)-(dq/rfact)*aqs*aqs; 
+          dqss = oqs_detail::cmplx_div_real(dq, rfactsq);
+          aqs = oqs_detail::cmplx_div_real(aq, rfact);
+          bqs = oqs_detail::cmplx_div_real(bq, rfact);
+          cqs = oqs_detail::cmplx_div_real(cq, rfact);
+          ggss=oqs_detail::cmplx_div_real(oqs_detail::cmplx_sqr(bqs), ntype(9.0));
+          hhss=oqs_detail::cmplx_mul(aqs, cqs);  
+          g=hhss-oqs_detail::cmplx_scale(dqss, ntype(4.0))-oqs_detail::cmplx_scale(ggss, ntype(3.0));                       
+          h=oqs_detail::cmplx_div_real(oqs_detail::cmplx_mul(oqs_detail::cmplx_scale(dqss, ntype(8.0))+hhss-oqs_detail::cmplx_scale(ggss, ntype(2.0)), bqs), ntype(3.0))
+            - oqs_detail::cmplx_mul(cqs, oqs_detail::cmplx_div_real(cqs, rfact))
+            - oqs_detail::cmplx_mul(oqs_detail::cmplx_div_real(dq, rfact), oqs_detail::cmplx_sqr(aqs)); 
           oqs_solve_cubic_analytic_depressed_cmplx(g, h, rmax);
           if (isnan(rmax.real()) || isinf(rmax.real())||
               isnan(rmax.imag()) || isinf(rmax.imag()))
             {
               oqs_solve_cubic_analytic_depressed_handle_inf_cmplx(g, h, rmax);
             }
-          rmax *= rfact;
+          rmax = oqs_detail::cmplx_scale(rmax, rfact);
         }
     }
   /* Newton-Raphson used to refine phi0 (see end of sec. 2.2 in the manuscript) */
   x = rmax;
-  xsq=x*x;
-  xxx=x*xsq;
-  gx=g*x;
-  f = x*(xsq + g) + h;
-  if (abs(xxx) > abs(gx))
-    maxtt = abs(xxx);
-  else
-    maxtt = abs(gx);
-  if (abs(h) > maxtt)
-    maxtt = abs(h);
-  if (abs(f) > meps*maxtt)
+  xsq=oqs_detail::cmplx_sqr(x);
+  xxx=oqs_detail::cmplx_mul(x, xsq);
+  gx=oqs_detail::cmplx_mul(g, x);
+  f = oqs_detail::cmplx_mul(x, xsq + g) + h;
+  const ntype axxx = oqs_detail::cmplx_abs(xxx);
+  const ntype agx = oqs_detail::cmplx_abs(gx);
+  const ntype ah = oqs_detail::cmplx_abs(h);
+  maxtt = (axxx > agx) ? axxx : agx;
+  if (ah > maxtt)
+    maxtt = ah;
+  if (oqs_detail::cmplx_abs(f) > meps*maxtt)
     {
       for (iter=0; iter < 8; iter++)
         {   
-          df =  cmplx(3.0)*xsq + g;
+          df = oqs_detail::cmplx_scale(xsq, ntype(3.0)) + g;
           if (df==cmplx(0))
             {
               break;
             }
           xold = x;
-          x += -f/df;
+          x -= oqs_detail::cmplx_div(f, df);
           fold = f;
-          xsq = x*x;
-          f = x*(xsq + g) + h;
+          xsq = oqs_detail::cmplx_sqr(x);
+          f = oqs_detail::cmplx_mul(x, xsq + g) + h;
           if (f==cmplx(0))
             {
               break;
             } 
 
-          if (abs(f) >= abs(fold))
+          if (!oqs_detail::cmplx_abs_gt(fold, f))
             {
               x = xold;
               break;
@@ -1596,14 +2040,14 @@ void quartic<ntype,cmplx, dynamic>::NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmpl
   inv_vr[1] = inv_c;
   inv_vr[2] = inv_b;
   inv_vr[3] = inv_a;
-  fvec[0] = x[1]*x[3] - d;
-  fvec[1] = x[1]*x[2] + x[0]*x[3] - c;
-  fvec[2] = x[1] + x[0]*x[2] + x[3] - b;
+  fvec[0] = oqs_detail::cmplx_mul_acc(x[1], x[3]) - d;
+  fvec[1] = oqs_detail::cmplx_mul_acc(x[1], x[2]) + oqs_detail::cmplx_mul_acc(x[0], x[3]) - c;
+  fvec[2] = x[1] + oqs_detail::cmplx_mul_acc(x[0], x[2]) + x[3] - b;
   fvec[3] = x[0] + x[2] - a; 
   errf = ntype(0);
   for (k1=0; k1 < 4; k1++)
     {
-      errf += abs(fvec[k1]) * inv_vr[k1];
+      errf += oqs_detail::cmplx_abs(fvec[k1]) * inv_vr[k1];
       xmin[k1]=x[k1];
     }
 
@@ -1615,43 +2059,52 @@ void quartic<ntype,cmplx, dynamic>::NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmpl
     {
       const cmplx x02 = x[0] - x[2];
       const cmplx x31 = x[3] - x[1];
-      const cmplx j02 = x[1]*x[2] - x[0]*x[3];
-      const cmplx det = x31*x31 - x02*j02;
-      if (det==cmplx(0.0))
+      const cmplx j02 = oqs_detail::cmplx_mul(x[1], x[2]) - oqs_detail::cmplx_mul(x[0], x[3]);
+      const cmplx det = oqs_detail::cmplx_sqr(x31) - oqs_detail::cmplx_mul(x02, j02);
+      if (OQS_UNLIKELY(det==cmplx(0.0)))
         break;
-      const cmplx inv_det = cmplx(1.0) / det;
-      const cmplx j03 = -x[1]*x31 - x[0]*j02;
-      const cmplx j10 = x[0]*x02 + x31;
-      const cmplx j23 = j02*x[2] + x31*x[3];
-      const cmplx j30 = -x[2]*x02 - x31;
-      const cmplx t = x02*fvec[0] + x31*fvec[1] + j02*fvec[2];
-      const cmplx s = x02*fvec[1] + x31*fvec[2] + j02*fvec[3];
-      dx[0] = t + j03*fvec[3];
-      dx[1] = j10*fvec[0] - x[1]*s;
-      dx[2] = j23*fvec[3] - t;
-      dx[3] = j30*fvec[0] + x[3]*s;
-      if (!isinf(inv_det.real()) && !isinf(inv_det.imag()) &&
-          !isnan(inv_det.real()) && !isnan(inv_det.imag()))
+      const cmplx inv_det = oqs_detail::cmplx_inv(det);
+      const cmplx j03 = -oqs_detail::cmplx_mul(x[1], x31) - oqs_detail::cmplx_mul(x[0], j02);
+      const cmplx j10 = oqs_detail::cmplx_mul(x[0], x02) + x31;
+      const cmplx j23 = oqs_detail::cmplx_mul(j02, x[2]) + oqs_detail::cmplx_mul(x31, x[3]);
+      const cmplx j30 = -oqs_detail::cmplx_mul(x[2], x02) - x31;
+      const cmplx t = oqs_detail::cmplx_mul(x02, fvec[0]) +
+                      oqs_detail::cmplx_mul(x31, fvec[1]) +
+                      oqs_detail::cmplx_mul(j02, fvec[2]);
+      const cmplx s = oqs_detail::cmplx_mul(x02, fvec[1]) +
+                      oqs_detail::cmplx_mul(x31, fvec[2]) +
+                      oqs_detail::cmplx_mul(j02, fvec[3]);
+      dx[0] = t + oqs_detail::cmplx_mul(j03, fvec[3]);
+      dx[1] = oqs_detail::cmplx_mul(j10, fvec[0]) - oqs_detail::cmplx_mul(x[1], s);
+      dx[2] = oqs_detail::cmplx_mul(j23, fvec[3]) - t;
+      dx[3] = oqs_detail::cmplx_mul(j30, fvec[0]) + oqs_detail::cmplx_mul(x[3], s);
+      if (OQS_UNLIKELY(isinf(inv_det.real()) || isinf(inv_det.imag()) ||
+                       isnan(inv_det.real()) || isnan(inv_det.imag())))
         {
           for (k1=0; k1 < 4; k1++)
-            x[k1] += -dx[k1]*inv_det;
+            {
+              if constexpr (oqs_detail::is_fast_ieee_cmplx_v<cmplx>)
+                x[k1] -= oqs_detail::cmplx_div_slow(dx[k1], det);
+              else
+                x[k1] -= dx[k1] / det;
+            }
         }
       else
         {
           for (k1=0; k1 < 4; k1++)
-            x[k1] += -dx[k1]/det;
+            x[k1] -= oqs_detail::cmplx_mul(dx[k1], inv_det);
         }
 
-      fvec[0] = x[1]*x[3] - d;
-      fvec[1] = x[1]*x[2] + x[0]*x[3] - c;
-      fvec[2] = x[1] + x[0]*x[2] + x[3] - b;
+      fvec[0] = oqs_detail::cmplx_mul_acc(x[1], x[3]) - d;
+      fvec[1] = oqs_detail::cmplx_mul_acc(x[1], x[2]) + oqs_detail::cmplx_mul_acc(x[0], x[3]) - c;
+      fvec[2] = x[1] + oqs_detail::cmplx_mul_acc(x[0], x[2]) + x[3] - b;
       fvec[3] = x[0] + x[2] - a; 
 
       errfold = errf;
       errf = ntype(0);
       for (k1=0; k1 < 4; k1++)
         {
-          errf += abs(fvec[k1]) * inv_vr[k1];
+          errf += oqs_detail::cmplx_abs(fvec[k1]) * inv_vr[k1];
         }
       if (errf < errfmin)
         {
@@ -1785,29 +2238,29 @@ int quartic<ntype, cmplx, dynamic>::oqs_solve_quadratic_real_safe(ntype a, ntype
 template <class ntype, class cmplx, bool dynamic>
 void quartic<ntype, cmplx, dynamic>::oqs_solve_quadratic_cmplx_safe(cmplx a, cmplx b, cmplx roots[2]) const
 {
-  const ntype aa = abs(a);
-  const ntype ab = abs(b);
+  const ntype aa = oqs_detail::cmplx_abs(a);
+  const ntype ab = oqs_detail::cmplx_abs(b);
   if (aa > maxf2 || ab > maxf2 ||
       (aa < minf2 && ab < minf2 && (aa != ntype(0.0) || ab != ntype(0.0))))
     {
       const ntype sb = sqrt(ab);
       const ntype s = (aa > sb) ? aa : sb;
-      const cmplx as = a / cmplx(s);
-      const cmplx bs = (b / cmplx(s)) / cmplx(s);
-      const cmplx cdiskr = sqrt(as * as - cmplx(4.0) * bs);
-      const cmplx zx1 = -cmplx(0.5) * (as + cdiskr);
-      const cmplx zx2 = -cmplx(0.5) * (as - cdiskr);
-      const cmplx zxmax = ((abs(zx1) > abs(zx2)) ? zx1 : zx2) * cmplx(s);
-      const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : (b / zxmax);
+      const cmplx as = oqs_detail::cmplx_div_real(a, s);
+      const cmplx bs = oqs_detail::cmplx_div_real(oqs_detail::cmplx_div_real(b, s), s);
+      const cmplx cdiskr = oqs_detail::cmplx_sqrt(oqs_detail::cmplx_sqr(as) - oqs_detail::cmplx_scale(bs, ntype(4.0)));
+      const cmplx zx1 = oqs_detail::cmplx_scale(as + cdiskr, ntype(-0.5));
+      const cmplx zx2 = oqs_detail::cmplx_scale(as - cdiskr, ntype(-0.5));
+      const cmplx zxmax = oqs_detail::cmplx_scale(oqs_detail::cmplx_abs_gt(zx1, zx2) ? zx1 : zx2, s);
+      const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : oqs_detail::cmplx_div(b, zxmax);
       roots[0] = zxmax;
       roots[1] = zxmin;
       return;
     }
-  const cmplx cdiskr = sqrt(a * a - cmplx(4.0) * b);
-  const cmplx zx1 = -cmplx(0.5) * (a + cdiskr);
-  const cmplx zx2 = -cmplx(0.5) * (a - cdiskr);
-  const cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
-  const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : (b / zxmax);
+  const cmplx cdiskr = oqs_detail::cmplx_sqrt(oqs_detail::cmplx_sqr(a) - oqs_detail::cmplx_scale(b, ntype(4.0)));
+  const cmplx zx1 = oqs_detail::cmplx_scale(a + cdiskr, ntype(-0.5));
+  const cmplx zx2 = oqs_detail::cmplx_scale(a - cdiskr, ntype(-0.5));
+  const cmplx zxmax = oqs_detail::cmplx_abs_gt(zx1, zx2) ? zx1 : zx2;
+  const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : oqs_detail::cmplx_div(b, zxmax);
   roots[0] = zxmax;
   roots[1] = zxmin;
 }
@@ -2094,47 +2547,50 @@ OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_solve_d0_cmplx(cmplx a, cm
 
   ntype rfact = ntype(1.0);
   cmplx as = a, bs = b, cs = c;
-  const ntype aa = abs(a), ab = abs(b), ac = abs(c);
+  const ntype aa = oqs_detail::cmplx_abs(a), ab = oqs_detail::cmplx_abs(b), ac = oqs_detail::cmplx_abs(c);
   if (aa > maxf3 || ab > maxf2 || ac > maxf2 ||
       (aa < minf3 && ab < minf2 && ac < minf2))
     {
       const ntype sb = sqrt(ab);
       const ntype sc = cbrt(ac);
       rfact = (aa > sb) ? ((aa > sc) ? aa : sc) : ((sb > sc) ? sb : sc);
-      as = a / cmplx(rfact);
-      bs = (b / cmplx(rfact)) / cmplx(rfact);
-      cs = ((c / cmplx(rfact)) / cmplx(rfact)) / cmplx(rfact);
+      as = oqs_detail::cmplx_div_real(a, rfact);
+      bs = oqs_detail::cmplx_div_real(oqs_detail::cmplx_div_real(b, rfact), rfact);
+      cs = oqs_detail::cmplx_div_real(oqs_detail::cmplx_div_real(oqs_detail::cmplx_div_real(c, rfact), rfact), rfact);
     }
 
-  const cmplx a3 = as / cmplx(3.0);
-  const cmplx p = bs - as * a3;
-  const cmplx q = cs + a3 * (cmplx(2.0) * a3 * a3 - bs);
+  const cmplx a3 = oqs_detail::cmplx_div_real(as, ntype(3.0));
+  const cmplx p = bs - oqs_detail::cmplx_mul(as, a3);
+  const cmplx q = cs + oqs_detail::cmplx_mul(a3, oqs_detail::cmplx_scale(oqs_detail::cmplx_sqr(a3), ntype(2.0)) - bs);
   cmplx y = cmplx(ntype(0.0));
   oqs_solve_cubic_analytic_depressed_cmplx(p, q, y);
   cmplx u = y - a3;
 
-  cmplx pu = ((u + as) * u + bs) * u + cs;
-  const cmplx u2 = u * u;
-  const ntype pscale = abs(u * u2) + abs(as * u2) + abs(bs * u) + abs(cs);
-  if (abs(pu) > meps * pscale)
+  cmplx pu = oqs_detail::cmplx_mul(oqs_detail::cmplx_mul(u + as, u) + bs, u) + cs;
+  const cmplx u2 = oqs_detail::cmplx_sqr(u);
+  const ntype pscale = oqs_detail::cmplx_abs(oqs_detail::cmplx_mul(u, u2)) +
+                       oqs_detail::cmplx_abs(oqs_detail::cmplx_mul(as, u2)) +
+                       oqs_detail::cmplx_abs(oqs_detail::cmplx_mul(bs, u)) +
+                       oqs_detail::cmplx_abs(cs);
+  if (oqs_detail::cmplx_abs(pu) > meps * pscale)
     {
       for (int iter = 0; iter < 8; ++iter)
         {
-          const cmplx dpu = (cmplx(3.0) * u + cmplx(2.0) * as) * u + bs;
+          const cmplx dpu = oqs_detail::cmplx_mul(oqs_detail::cmplx_scale(u, ntype(3.0)) + oqs_detail::cmplx_scale(as, ntype(2.0)), u) + bs;
           if (dpu == cmplx(ntype(0.0)))
             break;
           const cmplx uold = u;
           const cmplx pold = pu;
-          u -= pu / dpu;
+          u -= oqs_detail::cmplx_div(pu, dpu);
           if (isnan(u.real()) || isinf(u.real()) || isnan(u.imag()) || isinf(u.imag()))
             {
               u = uold;
               break;
             }
-          pu = ((u + as) * u + bs) * u + cs;
+          pu = oqs_detail::cmplx_mul(oqs_detail::cmplx_mul(u + as, u) + bs, u) + cs;
           if (pu == cmplx(ntype(0.0)))
             break;
-          if (abs(pu) >= abs(pold))
+          if (!oqs_detail::cmplx_abs_gt(pold, pu))
             {
               u = uold;
               break;
@@ -2142,29 +2598,29 @@ OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_solve_d0_cmplx(cmplx a, cm
         }
     }
 
-  cmplx x1 = u * cmplx(rfact);
+  cmplx x1 = oqs_detail::cmplx_scale(u, rfact);
   if (x1 == cmplx(ntype(0.0)) && b != cmplx(ntype(0.0)))
     {
-      x1 = -c / b;
+      x1 = oqs_detail::cmplx_div(-c, b);
     }
 
   const ntype inv_a = oqs_inv_abs_cmplx(a);
   const ntype inv_b = oqs_inv_abs_cmplx(b);
   const ntype inv_c = oqs_inv_abs_cmplx(c);
   auto eval_defl_err = [&](cmplx pc, cmplx qc) -> ntype {
-    const ntype tot = abs((pc - x1) - a) * inv_a +
-                      abs((qc - pc * x1) - b) * inv_b +
-                      abs((-qc * x1) - c) * inv_c;
+    const ntype tot = oqs_detail::cmplx_abs((pc - x1) - a) * inv_a +
+                      oqs_detail::cmplx_abs((qc - oqs_detail::cmplx_mul(pc, x1)) - b) * inv_b +
+                      oqs_detail::cmplx_abs((-oqs_detail::cmplx_mul(qc, x1)) - c) * inv_c;
     return (isnan(tot) || isinf(tot)) ? maxf : tot;
   };
 
   cmplx p1 = a + x1;
-  cmplx q1 = b + p1 * x1;
+  cmplx q1 = b + oqs_detail::cmplx_mul(p1, x1);
   ntype best_err = eval_defl_err(p1, q1);
 
   if (x1 != cmplx(ntype(0.0)) && best_err > ntype(16.0) * meps)
     {
-      const cmplx q_bwd = -c / x1;
+      const cmplx q_bwd = oqs_detail::cmplx_div(-c, x1);
       if (!isnan(q_bwd.real()) && !isinf(q_bwd.real()) &&
           !isnan(q_bwd.imag()) && !isinf(q_bwd.imag()))
         {
@@ -2176,7 +2632,7 @@ OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_solve_d0_cmplx(cmplx a, cm
               p1 = p_comp;
               q1 = q_bwd;
             }
-          const cmplx p_bwd = (q_bwd - b) / x1;
+          const cmplx p_bwd = oqs_detail::cmplx_div(q_bwd - b, x1);
           if (!isnan(p_bwd.real()) && !isinf(p_bwd.real()) &&
               !isnan(p_bwd.imag()) && !isinf(p_bwd.imag()))
             {
@@ -2199,8 +2655,8 @@ OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_solve_biquadratic_cmplx(cm
 {
   cmplx y[2];
   oqs_solve_quadratic_cmplx_safe(b, d, y);
-  const cmplx s0 = sqrt(y[0]);
-  const cmplx s1 = sqrt(y[1]);
+  const cmplx s0 = oqs_detail::cmplx_sqrt(y[0]);
+  const cmplx s1 = oqs_detail::cmplx_sqrt(y[1]);
   roots[0] = s0;
   roots[1] = -s0;
   roots[2] = s1;
@@ -2699,41 +3155,52 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 #endif
   oqs_calc_phi0_cmplx(a,b,c,d,phi0,0);
   // simple polynomial rescaling
-  if (isnan(phi0.real())||isinf(phi0.real())||
-      isnan(phi0.imag())||isinf(phi0.imag()))
+  if (OQS_UNLIKELY(isnan(phi0.real())||isinf(phi0.real())||
+                   isnan(phi0.imag())||isinf(phi0.imag())))
     {
       rfact = scalfact;
-      a /= rfact;
+      a = oqs_detail::cmplx_div_real(a, rfact);
       rfactsq = rfact*rfact;
-      b /= rfactsq;
-      c /= rfactsq*rfact;
-      d /= rfactsq*rfactsq;
+      b = oqs_detail::cmplx_div_real(b, rfactsq);
+      c = oqs_detail::cmplx_div_real(c, rfactsq*rfact);
+      d = oqs_detail::cmplx_div_real(d, rfactsq*rfactsq);
       oqs_calc_phi0_cmplx(a,b,c,d,phi0, 1);
     }
 
-  const ntype inv_a = oqs_inv_abs_cmplx(a);
-  const ntype inv_b = oqs_inv_abs_cmplx(b);
+  const ntype abs_a = oqs_detail::cmplx_abs(a);
+  const ntype abs_b = oqs_detail::cmplx_abs(b);
+  const ntype inv_a = (abs_a == ntype(0)) ? ntype(1) : (isinf(ntype(1) / abs_a) ? maxf : (ntype(1) / abs_a));
+  const ntype inv_b = (abs_b == ntype(0)) ? ntype(1) : (isinf(ntype(1) / abs_b) ? maxf : (ntype(1) / abs_b));
   const ntype inv_c = oqs_inv_abs_cmplx(c);
   const ntype inv_d = oqs_inv_abs_cmplx(d);
-  l1=a/cmplx(2);        /* eq. (16) */                                        
-  l3=b/cmplx(6)+phi0/cmplx(2); /* eq. (18) */                                
-  del2=c-a*l3;   /* defined just after eq. (27) */                               
+  l1=oqs_detail::cmplx_scale(a, ntype(0.5));        /* eq. (16) */                                        
+  if constexpr (oqs_detail::is_fast_ieee_cmplx_v<cmplx>)
+    l3=oqs_detail::cmplx_scale(b, ntype(1.0) / ntype(6.0))+oqs_detail::cmplx_scale(phi0, ntype(0.5)); /* eq. (18) */
+  else
+    l3=oqs_detail::cmplx_div_real(b, ntype(6.0))+oqs_detail::cmplx_scale(phi0, ntype(0.5)); /* eq. (18) */                                
+  del2=c-oqs_detail::cmplx_mul(a, l3);   /* defined just after eq. (27) */                               
   nsol=0;
-  const cmplx b23 = cmplx(2.)*b/cmplx(3.);
-  const cmplx l1sq = l1*l1;
+  cmplx b23;
+  if constexpr (oqs_detail::is_fast_ieee_cmplx_v<cmplx>)
+    b23 = oqs_detail::cmplx_scale(b, ntype(2.0) / ntype(3.0));
+  else
+    b23 = oqs_detail::cmplx_div_real(oqs_detail::cmplx_scale(b, ntype(2.0)), ntype(3.0));
+  const cmplx l1sq = oqs_detail::cmplx_sqr(l1);
   bl311 = b23 - phi0 - l1sq; /* This is d2 as defined in eq. (20)*/
-  const ntype d2_scale = abs(b23) + abs(phi0) + abs(l1sq);
-  dml3l3 = d-l3*l3;          /* This is d3 as defined in eq. (15) with d2=0 */
+  const ntype d2_scale = (ntype(2.0) / ntype(3.0)) * abs_b + oqs_detail::cmplx_abs(phi0) + ntype(0.25) * abs_a * abs_a;
+  dml3l3 = d-oqs_detail::cmplx_sqr(l3);          /* This is d3 as defined in eq. (15) with d2=0 */
   /* Three possible solutions for d2 and l2 (see eqs. (28)) and discussion which follows).
    * Short-circuit on Candidate 1 when its residual is within 64*meps and bl311 did not suffer
    * severe cancellation (|bl311| >= (1/16)*d2_scale). */
   bool ldlt_accepted = false;
+  ntype abs_d2 = ntype(0.0);
   if (bl311 != cmplx(0.0))
     {
       d2 = bl311;
-      l2 = del2 / (cmplx(2.0) * d2);
+      l2 = oqs_detail::cmplx_div(del2, oqs_detail::cmplx_scale(d2, ntype(2.0)));
       res[0] = oqs_calc_err_ldlt_cmplx(b, c, d, inv_b, inv_c, inv_d, d2, l1, l2, l3);
-      if (res[0] <= ntype(64.0) * meps && abs(bl311) >= ntype(0.0625) * d2_scale)
+      abs_d2 = oqs_detail::cmplx_abs(bl311);
+      if (res[0] <= ntype(64.0) * meps && abs_d2 >= ntype(0.0625) * d2_scale)
         {
           ldlt_accepted = true;
         }
@@ -2744,15 +3211,15 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
           nsol = 1;
         }
     }
-  if (!ldlt_accepted)
+  if (OQS_UNLIKELY(!ldlt_accepted))
     {
       if (del2 != cmplx(0))
         {
-          const cmplx l2_alt = cmplx(2.0) * dml3l3 / del2;
+          const cmplx l2_alt = oqs_detail::cmplx_div(oqs_detail::cmplx_scale(dml3l3, ntype(2.0)), del2);
           if (l2_alt != cmplx(0))
             {
               l2m[nsol] = l2_alt;
-              d2m[nsol] = del2 / (cmplx(2.0) * l2_alt);
+              d2m[nsol] = oqs_detail::cmplx_div(del2, oqs_detail::cmplx_scale(l2_alt, ntype(2.0)));
               res[nsol] = oqs_calc_err_ldlt_cmplx(b, c, d, inv_b, inv_c, inv_d, d2m[nsol], l1, l2m[nsol], l3);
               nsol++;
             }
@@ -2765,6 +3232,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       if (nsol == 0)
         {
           l2 = d2 = cmplx(0.0);
+          abs_d2 = ntype(0.0);
         }
       else
         {
@@ -2781,19 +3249,21 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
             }
           d2 = d2m[kmin];
           l2 = l2m[kmin];
+          abs_d2 = oqs_detail::cmplx_abs(d2);
         }
     }
   /* Case I eqs. (37)-(40) */
-  gamma=sqrt(-d2);                               
+  gamma=oqs_detail::cmplx_sqrt(-d2);                               
   acx=l1+gamma;                                  
-  bcx=l3+gamma*l2;                              
+  const cmplx gl2 = oqs_detail::cmplx_mul(gamma, l2);
+  bcx=l3+gl2;                              
   ccx=l1-gamma;                                
-  dcx=l3-gamma*l2;                            
-  if(abs(dcx) < abs(bcx))
-    dcx=d/bcx;     
-  else if(abs(dcx) > abs(bcx))
-    bcx=d/dcx;    
-  if (abs(acx) < abs(ccx))
+  dcx=l3-gl2;                            
+  if(oqs_detail::cmplx_abs_gt(bcx, dcx))
+    dcx=oqs_detail::cmplx_div(d, bcx);     
+  else if(oqs_detail::cmplx_abs_gt(dcx, bcx))
+    bcx=oqs_detail::cmplx_div(d, dcx);    
+  if (oqs_detail::cmplx_abs_gt(ccx, acx))
     {
       cmplx acx_cand = a - ccx;                  /* see eqs. (47) */
       errmin = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx_cand, bcx, ccx, dcx);
@@ -2808,13 +3278,13 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
           nsol = 1;
           if (dcx != cmplx(0))
             {
-              acxv[nsol] = (c - bcx*ccx)/dcx;   /* see eqs. (47) */
+              acxv[nsol] = oqs_detail::cmplx_div(c - oqs_detail::cmplx_mul(bcx, ccx), dcx);   /* see eqs. (47) */
               errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
               nsol++;
             }
           if (ccx != cmplx(0)) 
             {
-              acxv[nsol] = (b - dcx - bcx)/ccx;  /* see eqs. (47) */
+              acxv[nsol] = oqs_detail::cmplx_div(b - dcx - bcx, ccx);  /* see eqs. (47) */
               errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
               nsol++;
             }
@@ -2846,13 +3316,13 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
           nsol = 1;
           if (bcx != cmplx(0))
             { 
-              ccxv[nsol] = (c - acx*dcx)/bcx;      /* see eqs. (53) */
+              ccxv[nsol] = oqs_detail::cmplx_div(c - oqs_detail::cmplx_mul(acx, dcx), bcx);      /* see eqs. (53) */
               errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
               nsol++;
             }
           if (acx != cmplx(0))
             {
-              ccxv[nsol] = (b - bcx - dcx)/acx;    /* see eqs. (53) */
+              ccxv[nsol] = oqs_detail::cmplx_div(b - bcx - dcx, acx);    /* see eqs. (53) */
               errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
               nsol++;
             }
@@ -2871,20 +3341,20 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     }
   /* Case III: d2 is 0 or approximately 0 (in this case check which solution is better) */
 
-  if (check_always_d20 || abs(d2) <= fact_d0*d2_scale) 
+  if (OQS_UNLIKELY(check_always_d20 || abs_d2 <= fact_d0*d2_scale)) 
     {
-      const cmplx d3 = d - l3*l3;
+      const cmplx d3 = dml3l3;
       const ntype err0 = oqs_calc_err_d_ccmplx(errmin, d, inv_d, bcx, dcx);
-      const cmplx smd3 = sqrt(-d3);
+      const cmplx smd3 = oqs_detail::cmplx_sqrt(-d3);
       const cmplx acx1 = l1;  
       cmplx bcx1 = l3 + smd3;
       const cmplx ccx1 = l1;
       cmplx dcx1 = l3 - smd3;
 
-      if(abs(dcx1) < abs(bcx1)) 
-        dcx1=d/bcx1;                                        
-      else if(abs(dcx1) > abs(bcx1))
-        bcx1=d/dcx1;                                       
+      if(oqs_detail::cmplx_abs_gt(bcx1, dcx1)) 
+        dcx1=oqs_detail::cmplx_div(d, bcx1);                                        
+      else if(oqs_detail::cmplx_abs_gt(dcx1, bcx1))
+        bcx1=oqs_detail::cmplx_div(d, dcx1);                                       
       const ntype err1 = oqs_calc_err_abcd_ccmplx(a, b, c, d, inv_a, inv_b, inv_c, inv_d, acx1, bcx1, ccx1, dcx1);
       if (d2==cmplx(0) || err1 < err0)
         {
@@ -2894,7 +3364,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
           dcx = dcx1;
         }
     }
-  if (acx.imag()==0 && bcx.imag()==0 && ccx.imag()==0 && dcx.imag()==0)
+  if (OQS_UNLIKELY(acx.imag()==ntype(0) && bcx.imag()==ntype(0) && ccx.imag()==ntype(0) && dcx.imag()==ntype(0)))
     {
       /* if acx, bcx, ccx and dxc are all real do calculations with real numbers... */
       ntype aq=acx.real();
@@ -2910,25 +3380,25 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       /* first refine the coefficient through a Newton-Raphson */
       NRabcdCCmplx(a,b,c,d,inv_a,inv_b,inv_c,inv_d,acx,bcx,ccx,dcx);
       /* finally calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
-      cmplx cdiskr=sqrt(acx*acx-cmplx(4.0)*bcx);
-      cmplx zx1 = -cmplx(0.5)*(acx+cdiskr);
-      cmplx zx2 = -cmplx(0.5)*(acx-cdiskr);
-      cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
-      cmplx zxmin = (zxmax==cmplx(0)) ? cmplx(0) : bcx/zxmax;
+      cmplx cdiskr=oqs_detail::cmplx_sqrt(oqs_detail::cmplx_sqr(acx)-oqs_detail::cmplx_scale(bcx, ntype(4.0)));
+      cmplx zx1 = oqs_detail::cmplx_scale(acx+cdiskr, ntype(-0.5));
+      cmplx zx2 = oqs_detail::cmplx_scale(acx-cdiskr, ntype(-0.5));
+      cmplx zxmax = oqs_detail::cmplx_abs_gt(zx1, zx2) ? zx1 : zx2;
+      cmplx zxmin = (zxmax==cmplx(0)) ? cmplx(0) : oqs_detail::cmplx_div(bcx, zxmax);
       roots[0] = zxmax;
       roots[1] = zxmin;
-      cdiskr=sqrt(ccx*ccx-cmplx(4.0)*dcx);
-      zx1 = -cmplx(0.5)*(ccx+cdiskr);
-      zx2 = -cmplx(0.5)*(ccx-cdiskr);
-      zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
-      zxmin = (zxmax==cmplx(0)) ? cmplx(0) : dcx/zxmax;
+      cdiskr=oqs_detail::cmplx_sqrt(oqs_detail::cmplx_sqr(ccx)-oqs_detail::cmplx_scale(dcx, ntype(4.0)));
+      zx1 = oqs_detail::cmplx_scale(ccx+cdiskr, ntype(-0.5));
+      zx2 = oqs_detail::cmplx_scale(ccx-cdiskr, ntype(-0.5));
+      zxmax = oqs_detail::cmplx_abs_gt(zx1, zx2) ? zx1 : zx2;
+      zxmin = (zxmax==cmplx(0)) ? cmplx(0) : oqs_detail::cmplx_div(dcx, zxmax);
       roots[2]= zxmax;
       roots[3]= zxmin;
     }
-  if (rfact!=1.0)
+  if (rfact!=ntype(1.0))
     {
       for (k=0; k < 4; k++)
-        roots[k] *= rfact;
+        roots[k] = oqs_detail::cmplx_scale(roots[k], rfact);
     }
 }
 
