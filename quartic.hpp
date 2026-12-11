@@ -1387,51 +1387,71 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   l3=b/ntype(6.0)+phi0/ntype(2.0);   /* eq. (6) */                                
   del2=c-a*l3;     /* defined just after eq. (20) */                             
   nsol=0;
-  bl311 =ntype(2.)*b/ntype(3.)-phi0-l1*l1;   /* This is d2 as defined in eq. (18)*/ 
+  const ntype b23 = ntype(2.)*b/ntype(3.);
+  const ntype l1sq = l1*l1;
+  bl311 = b23 - phi0 - l1sq;   /* This is d2 as defined in eq. (18)*/
+  const ntype d2_scale = abs(b23) + abs(phi0) + l1sq;
   dml3l3 = d-l3*l3;            /* dml3l3 is d3 as defined in eq. (9) with d2=0 */ 
 
-  /* Three possible solutions for d2 and l2 (see eqs. (18)-(20) and discussion which follows) */
-  if (bl311!=0.0)
+  /* Three possible solutions for d2 and l2 (see eqs. (18)-(20) and discussion which follows).
+   * Short-circuit on Candidate 1 when its residual is within 64*meps and bl311 did not suffer
+   * severe cancellation (|bl311| >= (1/16)*d2_scale). */
+  bool ldlt_accepted = false;
+  if (bl311 != ntype(0.0))
     {
-      d2m[nsol] = bl311;  
-      l2m[nsol] = del2/(2.0*d2m[nsol]);   
-      res[nsol] = oqs_calc_err_ldlt(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
-      nsol++;
+      d2 = bl311;
+      l2 = del2 / (ntype(2.0) * d2);
+      res[0] = oqs_calc_err_ldlt(b, c, d, inv_b, inv_c, inv_d, d2, l1, l2, l3);
+      if (res[0] <= ntype(64.0) * meps && abs(bl311) >= ntype(0.0625) * d2_scale)
+        {
+          ldlt_accepted = true;
+        }
+      else
+        {
+          d2m[0] = d2;
+          l2m[0] = l2;
+          nsol = 1;
+        }
     }
-  if (del2!=0)
+  if (!ldlt_accepted)
     {
-      const ntype l2_alt = ntype(2.0)*dml3l3/del2;
-      if (l2_alt!=ntype(0))
-	{
-	  l2m[nsol] = l2_alt;
-  	  d2m[nsol] = del2/(ntype(2.0)*l2_alt);
-	  res[nsol] = oqs_calc_err_ldlt(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
-	  nsol++;
-	}
+      if (del2 != ntype(0.0))
+        {
+          const ntype l2_alt = ntype(2.0) * dml3l3 / del2;
+          if (l2_alt != ntype(0.0))
+            {
+              l2m[nsol] = l2_alt;
+              d2m[nsol] = del2 / (ntype(2.0) * l2_alt);
+              res[nsol] = oqs_calc_err_ldlt(b, c, d, inv_b, inv_c, inv_d, d2m[nsol], l1, l2m[nsol], l3);
+              nsol++;
+            }
 
-      d2m[nsol] = bl311;
-      l2m[nsol] = l2_alt;
-      res[nsol] = oqs_calc_err_ldlt(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
-      nsol++;
-    }
+          d2m[nsol] = bl311;
+          l2m[nsol] = l2_alt;
+          res[nsol] = oqs_calc_err_ldlt(b, c, d, inv_b, inv_c, inv_d, d2m[nsol], l1, l2m[nsol], l3);
+          nsol++;
+        }
 
-  if (nsol==0)
-    {
-      l2=d2=0.0;
-    }
-  else
-    {
-      /* we select the (d2,l2) pair which minimizes errors */
-      for (k1=0; k1 < nsol; k1++)
-	{
-	  if (k1==0 || res[k1] < resmin)
-	    {
-	      resmin = res[k1];
-	      kmin = k1;	
-	    }
-	}
-      d2 = d2m[kmin];
-      l2 = l2m[kmin];
+      if (nsol == 0)
+        {
+          l2 = d2 = ntype(0.0);
+        }
+      else
+        {
+          /* we select the (d2,l2) pair which minimizes errors */
+          resmin = res[0];
+          kmin = 0;
+          for (k1 = 1; k1 < nsol; k1++)
+            {
+              if (res[k1] < resmin)
+                {
+                  resmin = res[k1];
+                  kmin = k1;
+                }
+            }
+          d2 = d2m[kmin];
+          l2 = l2m[kmin];
+        }
     }
   whichcase = 0; 
   if (d2 < 0.0) 
@@ -1450,61 +1470,79 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 
       if (abs(aq) < abs(cq))
 	{
-	  nsol=0;
-	  if (dq !=0)
+	  ntype aq_cand = a - cq;                /* eq. (39) */
+	  errmin = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq_cand, bq, cq, dq);
+	  if (errmin <= ntype(64.0) * meps)
 	    {
-	      aqv[nsol] = (c - bq*cq)/dq;    /* eq. (37) */
-	      errv[nsol]=oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
-	      nsol++;
+	      aq = aq_cand;
 	    }
-	  if (cq != 0) 
+	  else
 	    {
-	      aqv[nsol] = (b - dq - bq)/cq;  /* eq. (38) */
-	      errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
-	      nsol++;
-	    }
-	  aqv[nsol] = a - cq;                /* eq. (39) */
-	  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
-	  nsol++;
-	  /* we select the value of aq (i.e. alpha1 in the manuscript) which minimizes errors */
-	  for (k=0; k < nsol; k++)
-	    {
-	      if (k==0 || errv[k] < errmin)
+	      aqv[0] = aq_cand;
+	      errv[0] = errmin;
+	      nsol = 1;
+	      if (dq != ntype(0.0))
 		{
-		  kmin = k;
-		  errmin = errv[k];
+		  aqv[nsol] = (c - bq*cq)/dq;    /* eq. (37) */
+		  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
+		  nsol++;
 		}
+	      if (cq != ntype(0.0)) 
+		{
+		  aqv[nsol] = (b - dq - bq)/cq;  /* eq. (38) */
+		  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
+		  nsol++;
+		}
+	      /* we select the value of aq (i.e. alpha1 in the manuscript) which minimizes errors */
+	      kmin = 0;
+	      for (k = 1; k < nsol; k++)
+		{
+		  if (errv[k] < errmin)
+		    {
+		      kmin = k;
+		      errmin = errv[k];
+		    }
+		}
+	      aq = aqv[kmin];
 	    }
-	  aq = aqv[kmin];
 	}
       else 
 	{
-	  nsol = 0;
-	  if (bq != 0)
-	    { 
-	      cqv[nsol] = (c - aq*dq)/bq;              /* eq. (44) */
-	      errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
-	      nsol++;
-	    }
-	  if (aq != 0)
+	  ntype cq_cand = a - aq;                /* eq. (46) */
+	  errmin = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cq_cand, dq);
+	  if (errmin <= ntype(64.0) * meps)
 	    {
-	      cqv[nsol] = (b - bq - dq)/aq;            /* eq. (45) */
-	      errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
-	      nsol++;
+	      cq = cq_cand;
 	    }
-	  cqv[nsol] = a - aq;                          /*  eq. (46) */
-	  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
-	  nsol++;	  
-	  /* we select the value of cq (i.e. alpha2 in the manuscript) which minimizes errors */
-	  for (k=0; k < nsol; k++)
+	  else
 	    {
-	      if (k==0 || errv[k] < errmin)
-		{
-		  kmin = k;
-		  errmin = errv[k];
+	      cqv[0] = cq_cand;
+	      errv[0] = errmin;
+	      nsol = 1;
+	      if (bq != ntype(0.0))
+		{ 
+		  cqv[nsol] = (c - aq*dq)/bq;              /* eq. (44) */
+		  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
+		  nsol++;
 		}
+	      if (aq != ntype(0.0))
+		{
+		  cqv[nsol] = (b - bq - dq)/aq;            /* eq. (45) */
+		  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
+		  nsol++;
+		}
+	      /* we select the value of cq (i.e. alpha2 in the manuscript) which minimizes errors */
+	      kmin = 0;
+	      for (k = 1; k < nsol; k++)
+		{
+		  if (errv[k] < errmin)
+		    {
+		      kmin = k;
+		      errmin = errv[k];
+		    }
+		}
+	      cq = cqv[kmin];
 	    }
-	  cq = cqv[kmin];
 	}
       realcase[0]=1;
     }
@@ -1533,7 +1571,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   // hence to consider d3 != 0 we require that
   // d3 > meps*min{abs(d2*d),abs(d2*d2*l2*l2),abs(l3*l3*d2)     
   
-  if (check_always_d20 || realcase[0]==-1 || abs(d2) <= fact_d0*(abs(ntype(2.)*b/ntype(3.)) + abs(phi0) + l1*l1))
+  if (check_always_d20 || realcase[0]==-1 || abs(d2) <= fact_d0*d2_scale)
     {
       const ntype d3 = d - l3*l3;
       ntype err0 = 0;
@@ -1715,49 +1753,69 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   l3=b/cmplx(6)+phi0/cmplx(2); /* eq. (18) */                                
   del2=c-a*l3;   /* defined just after eq. (27) */                               
   nsol=0;
-  bl311 =cmplx(2)*b/cmplx(3)-phi0-l1*l1; /* This is d2 as defined in eq. (20)*/ 
+  const cmplx b23 = cmplx(2.)*b/cmplx(3.);
+  const cmplx l1sq = l1*l1;
+  bl311 = b23 - phi0 - l1sq; /* This is d2 as defined in eq. (20)*/
+  const ntype d2_scale = abs(b23) + abs(phi0) + abs(l1sq);
   dml3l3 = d-l3*l3;          /* This is d3 as defined in eq. (15) with d2=0 */
-  /* Three possible solutions for d2 and l2 (see eqs. (28)) and discussion which follows) */
-  if (bl311!=cmplx(0.0))
+  /* Three possible solutions for d2 and l2 (see eqs. (28)) and discussion which follows).
+   * Short-circuit on Candidate 1 when its residual is within 64*meps and bl311 did not suffer
+   * severe cancellation (|bl311| >= (1/16)*d2_scale). */
+  bool ldlt_accepted = false;
+  if (bl311 != cmplx(0.0))
     {
-      d2m[nsol] = bl311;  
-      l2m[nsol] = del2/(cmplx(2.0)*d2m[nsol]);   
-      res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
-      nsol++;
-    }
-  if (del2!=cmplx(0))
-    {
-      const cmplx l2_alt = cmplx(2.0)*dml3l3/del2;
-      if (l2_alt!=cmplx(0))
+      d2 = bl311;
+      l2 = del2 / (cmplx(2.0) * d2);
+      res[0] = oqs_calc_err_ldlt_cmplx(b, c, d, inv_b, inv_c, inv_d, d2, l1, l2, l3);
+      if (res[0] <= ntype(64.0) * meps && abs(bl311) >= ntype(0.0625) * d2_scale)
         {
+          ldlt_accepted = true;
+        }
+      else
+        {
+          d2m[0] = d2;
+          l2m[0] = l2;
+          nsol = 1;
+        }
+    }
+  if (!ldlt_accepted)
+    {
+      if (del2 != cmplx(0))
+        {
+          const cmplx l2_alt = cmplx(2.0) * dml3l3 / del2;
+          if (l2_alt != cmplx(0))
+            {
+              l2m[nsol] = l2_alt;
+              d2m[nsol] = del2 / (cmplx(2.0) * l2_alt);
+              res[nsol] = oqs_calc_err_ldlt_cmplx(b, c, d, inv_b, inv_c, inv_d, d2m[nsol], l1, l2m[nsol], l3);
+              nsol++;
+            }
+
+          d2m[nsol] = bl311;
           l2m[nsol] = l2_alt;
-          d2m[nsol] = del2/(cmplx(2.0)*l2_alt);
-          res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
+          res[nsol] = oqs_calc_err_ldlt_cmplx(b, c, d, inv_b, inv_c, inv_d, d2m[nsol], l1, l2m[nsol], l3);
           nsol++;
         }
-
-      d2m[nsol] = bl311;
-      l2m[nsol] = l2_alt;
-      res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
-      nsol++;
-    }
-  if (nsol==0)
-    {
-      l2=d2=0.0;
-    }
-  else
-    {
-      /* we select the (d2,l2) pair which minimizes errors */
-      for (k1=0; k1 < nsol; k1++)
+      if (nsol == 0)
         {
-          if (k1==0 || res[k1] < resmin)
-            {
-              resmin = res[k1];
-              kmin = k1;        
-            }
+          l2 = d2 = cmplx(0.0);
         }
-      d2 = d2m[kmin];
-      l2 = l2m[kmin];
+      else
+        {
+          /* we select the (d2,l2) pair which minimizes errors */
+          resmin = res[0];
+          kmin = 0;
+          for (k1 = 1; k1 < nsol; k1++)
+            {
+              if (res[k1] < resmin)
+                {
+                  resmin = res[k1];
+                  kmin = k1;
+                }
+            }
+          d2 = d2m[kmin];
+          l2 = l2m[kmin];
+        }
     }
   /* Case I eqs. (37)-(40) */
   gamma=sqrt(-d2);                               
@@ -1771,65 +1829,83 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     bcx=d/dcx;    
   if (abs(acx) < abs(ccx))
     {
-      nsol=0;
-      if (dcx != cmplx(0))
+      cmplx acx_cand = a - ccx;                  /* see eqs. (47) */
+      errmin = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx_cand, bcx, ccx, dcx);
+      if (errmin <= ntype(64.0) * meps)
         {
-          acxv[nsol] = (c - bcx*ccx)/dcx;   /* see eqs. (47) */
-          errv[nsol]=oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
-          nsol++;
+          acx = acx_cand;
         }
-      if (ccx != cmplx(0)) 
+      else
         {
-          acxv[nsol] = (b - dcx - bcx)/ccx;  /* see eqs. (47) */
-          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
-          nsol++;
-        }
-      acxv[nsol] = a - ccx;                  /* see eqs. (47) */ 
-      errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
-      nsol++;
-      /* we select the value of acx (i.e. alpha1 in the manuscript) which minimizes errors */
-      for (k=0; k < nsol; k++)
-        {
-          if (k==0 || errv[k] < errmin)
+          acxv[0] = acx_cand;
+          errv[0] = errmin;
+          nsol = 1;
+          if (dcx != cmplx(0))
             {
-              kmin = k;
-              errmin = errv[k];
+              acxv[nsol] = (c - bcx*ccx)/dcx;   /* see eqs. (47) */
+              errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
+              nsol++;
             }
+          if (ccx != cmplx(0)) 
+            {
+              acxv[nsol] = (b - dcx - bcx)/ccx;  /* see eqs. (47) */
+              errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
+              nsol++;
+            }
+          /* we select the value of acx (i.e. alpha1 in the manuscript) which minimizes errors */
+          kmin = 0;
+          for (k = 1; k < nsol; k++)
+            {
+              if (errv[k] < errmin)
+                {
+                  kmin = k;
+                  errmin = errv[k];
+                }
+            }
+          acx = acxv[kmin];
         }
-      acx = acxv[kmin];
     }
   else 
     {
-      nsol = 0;
-      if (bcx != cmplx(0))
-        { 
-          ccxv[nsol] = (c - acx*dcx)/bcx;      /* see eqs. (53) */
-          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
-          nsol++;
-        }
-      if (acx != cmplx(0))
+      cmplx ccx_cand = a - acx;                    /* see eqs. (53) */
+      errmin = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccx_cand, dcx);
+      if (errmin <= ntype(64.0) * meps)
         {
-          ccxv[nsol] = (b - bcx - dcx)/acx;    /* see eqs. (53) */
-          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
-          nsol++;
+          ccx = ccx_cand;
         }
-      ccxv[nsol] = a - acx;                    /* see eqs. (53) */
-      errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
-      nsol++;     
-      /* we select the value of ccx (i.e. alpha2 in the manuscript) which minimizes errors */
-      for (k=0; k < nsol; k++)
+      else
         {
-          if (k==0 || errv[k] < errmin)
-            {
-              kmin = k;
-              errmin = errv[k];
+          ccxv[0] = ccx_cand;
+          errv[0] = errmin;
+          nsol = 1;
+          if (bcx != cmplx(0))
+            { 
+              ccxv[nsol] = (c - acx*dcx)/bcx;      /* see eqs. (53) */
+              errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
+              nsol++;
             }
+          if (acx != cmplx(0))
+            {
+              ccxv[nsol] = (b - bcx - dcx)/acx;    /* see eqs. (53) */
+              errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
+              nsol++;
+            }
+          /* we select the value of ccx (i.e. alpha2 in the manuscript) which minimizes errors */
+          kmin = 0;
+          for (k = 1; k < nsol; k++)
+            {
+              if (errv[k] < errmin)
+                {
+                  kmin = k;
+                  errmin = errv[k];
+                }
+            }
+          ccx = ccxv[kmin];
         }
-      ccx = ccxv[kmin];
     }
   /* Case III: d2 is 0 or approximately 0 (in this case check which solution is better) */
 
-  if (check_always_d20 || abs(d2) <= fact_d0*(abs(cmplx(2.)*b/cmplx(3.)) + abs(phi0) + abs(l1*l1))) 
+  if (check_always_d20 || abs(d2) <= fact_d0*d2_scale) 
     {
       const cmplx d3 = d - l3*l3;
       const ntype err0 = oqs_calc_err_d_ccmplx(errmin, d, inv_d, bcx, dcx);
