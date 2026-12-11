@@ -203,54 +203,77 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
   inline void oqs_solve_cubic_analytic_depressed_cmplx(cmplx b, cmplx c, cmplx& sol);
   inline void oqs_calc_phi0(ntype a, ntype b, ntype c, ntype d, ntype& phi0, int scaled) const;
   inline void oqs_calc_phi0_cmplx(cmplx a, cmplx b, cmplx c, cmplx d, cmplx& phi0, int scaled);
-  inline ntype oqs_calc_err_ldlt(ntype b, ntype c, ntype d, ntype d2, ntype l1, ntype l2, ntype l3) const;
-  inline ntype oqs_calc_err_abcd_cmplx(ntype a, ntype b, ntype c, ntype d, 
+  inline ntype oqs_inv_abs(ntype x) const
+    {
+      ntype ax = abs(x);
+      ntype inv = (ax == ntype(0)) ? ntype(1) : (ntype(1) / ax);
+      return isinf(inv) ? maxf : inv;
+    }
+  inline ntype oqs_inv_abs_cmplx(cmplx x) const
+    {
+      if (x == cmplx(0))
+        return ntype(1);
+      ntype inv = ntype(1) / abs(x);
+      return isinf(inv) ? maxf : inv;
+    }
+  inline ntype oqs_calc_err_ldlt(ntype b, ntype c, ntype d,
+                                 ntype inv_b, ntype inv_c, ntype inv_d,
+                                 ntype d2, ntype l1, ntype l2, ntype l3) const;
+  inline ntype oqs_calc_err_abcd_cmplx(ntype a, ntype b, ntype c, ntype d,
+                                       ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
                                        cmplx aq, cmplx bq, cmplx cq, cmplx dq) const;
-  inline ntype oqs_calc_err_d(ntype errmin, ntype d, ntype bq, ntype dq) const;
-  inline ntype oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d, ntype aq, ntype bq, ntype cq, ntype dq) const;
-  inline ntype oqs_calc_err_abc(ntype a, ntype b, ntype c, ntype aq, ntype bq, ntype cq, ntype dq) const; 
+  inline ntype oqs_calc_err_d(ntype errmin, ntype d, ntype inv_d, ntype bq, ntype dq) const;
+  inline ntype oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d,
+                                 ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
+                                 ntype aq, ntype bq, ntype cq, ntype dq) const;
+  inline ntype oqs_calc_err_abc(ntype a, ntype b, ntype c,
+                                ntype inv_a, ntype inv_b, ntype inv_c,
+                                ntype aq, ntype bq, ntype cq, ntype dq) const;
+  inline void NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmplx d,
+                           ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
+                           cmplx& AQ, cmplx& BQ, cmplx& CQ, cmplx& DQ);
   inline void NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmplx d, cmplx& AQ, cmplx& BQ, cmplx& CQ, cmplx& DQ);
+  inline void oqs_NRabcd(ntype a, ntype b, ntype c, ntype d,
+                         ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
+                         ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const;
   inline void oqs_NRabcd(ntype a, ntype b, ntype c, ntype d, ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const;
   inline void oqs_solve_quadratic(ntype a, ntype b, cmplx roots[2]) const;
-  ntype oqs_calc_err_ldlt_cmplx(cmplx b, cmplx c, cmplx d, cmplx d2, 
-                                cmplx l1, cmplx l2, cmplx l3)
+  inline ntype oqs_calc_err_ldlt_cmplx(cmplx b, cmplx c, cmplx d,
+                                       ntype inv_b, ntype inv_c, ntype inv_d,
+                                       cmplx d2, cmplx l1, cmplx l2, cmplx l3)
     {
       /* Eqs. (29) and (30) in the manuscript */
-      ntype sum;
-      sum =  (b==cmplx(0))?abs(d2 + l1*l1 + cmplx(2.0)*l3):abs(((d2 + l1*l1 + cmplx(2.0)*l3)-b)/b);
-      sum += (c==cmplx(0))?abs(cmplx(2.0)*d2*l2 + cmplx(2.0)*l1*l3):abs(((cmplx(2.0)*d2*l2 + cmplx(2.0)*l1*l3)-c)/c);
-      sum += (d==cmplx(0))?abs(d2*l2*l2 + l3*l3):abs(((d2*l2*l2 + l3*l3)-d)/d);
+      ntype sum = abs((d2 + l1*l1 + cmplx(2.0)*l3) - b) * inv_b;
+      sum += abs((cmplx(2.0)*d2*l2 + cmplx(2.0)*l1*l3) - c) * inv_c;
+      sum += abs((d2*l2*l2 + l3*l3) - d) * inv_d;
       return sum;
     }
-  ntype oqs_calc_err_abc_cmplx(cmplx a, cmplx b, cmplx c, cmplx aq, 
-                               cmplx bq, cmplx cq, cmplx dq)
+  inline ntype oqs_calc_err_abc_cmplx(cmplx a, cmplx b, cmplx c,
+                                      ntype inv_a, ntype inv_b, ntype inv_c,
+                                      cmplx aq, cmplx bq, cmplx cq, cmplx dq)
     {
       /* Eqs. (48)-(51) in the manuscript */
-      ntype sum;
-      sum = (c==cmplx(0))?abs(bq*cq + aq*dq):abs(((bq*cq + aq*dq) - c)/c);
-      sum +=(b==cmplx(0))?abs(bq + aq*cq + dq):abs(((bq + aq*cq + dq) - b)/b);
-      sum +=(a==cmplx(0))?abs(aq + cq):abs(((aq + cq) - a)/a);
+      ntype sum = abs((bq*cq + aq*dq) - c) * inv_c;
+      sum += abs((bq + aq*cq + dq) - b) * inv_b;
+      sum += abs((aq + cq) - a) * inv_a;
       return sum;
     }
- 
-  ntype oqs_calc_err_d_ccmplx(ntype errmin, cmplx d, cmplx bq, cmplx dq)
+
+  inline ntype oqs_calc_err_d_ccmplx(ntype errmin, cmplx d, ntype inv_d, cmplx bq, cmplx dq)
     {
       /* Eqs. (68) and (69) in the manuscript */
-      ntype sum;
-      sum = (d==cmplx(0))?abs(bq*dq):abs((bq*dq-d)/d);
-      sum += errmin;
-      return sum;
+      return abs(bq*dq - d) * inv_d + errmin;
     }
-  
-  ntype oqs_calc_err_abcd_ccmplx(cmplx a, cmplx b, cmplx c, cmplx d, 
-                                 cmplx aq, cmplx bq, cmplx cq, cmplx dq)
+
+  inline ntype oqs_calc_err_abcd_ccmplx(cmplx a, cmplx b, cmplx c, cmplx d,
+                                        ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
+                                        cmplx aq, cmplx bq, cmplx cq, cmplx dq)
     {
       /* Eqs. (68) and (69) in the manuscript */
-      ntype sum;
-      sum = (d==cmplx(0))?abs(bq*dq):abs((bq*dq-d)/d);
-      sum += (c==cmplx(0))?abs(bq*cq + aq*dq):abs(((bq*cq + aq*dq) - c)/c);
-      sum +=(b==cmplx(0))?abs(bq + aq*cq + dq):abs(((bq + aq*cq + dq) - b)/b);
-      sum +=(a==cmplx(0))?abs(aq + cq):abs(((aq + cq) - a)/a);
+      ntype sum = abs(bq*dq - d) * inv_d;
+      sum += abs((bq*cq + aq*dq) - c) * inv_c;
+      sum += abs((bq + aq*cq + dq) - b) * inv_b;
+      sum += abs((aq + cq) - a) * inv_a;
       return sum;
     }
 
@@ -1027,131 +1050,98 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype, cmplx, dyn
     }
   phi0 = x;
 }
-template <class ntype, class cmplx, bool dynamic> ntype  quartic<ntype,cmplx, dynamic>::oqs_calc_err_ldlt(ntype b, ntype c, ntype d, ntype d2, ntype l1, ntype l2, ntype l3) const
+template <class ntype, class cmplx, bool dynamic>
+ntype quartic<ntype,cmplx, dynamic>::oqs_calc_err_ldlt(ntype b, ntype c, ntype d,
+                                                       ntype inv_b, ntype inv_c, ntype inv_d,
+                                                       ntype d2, ntype l1, ntype l2, ntype l3) const
 {
   /* Eq. (21) in the manuscript */
-  ntype sum;
-  if (b==0.0)
-    sum =  abs(d2 + l1*l1 + 2.0*l3);
-  else 
-    sum =  abs(((d2 + l1*l1 + 2.0*l3)-b)/b);
-  if (c==0.0)
-    sum += abs(2.0*d2*l2 + 2.0*l1*l3);
-  else 
-    sum += abs(((2.0*d2*l2 + 2.0*l1*l3)-c)/c);
-  if (d==0.0)
-    sum += abs(d2*l2*l2 + l3*l3);
-  else 
-    sum += abs(((d2*l2*l2 + l3*l3)-d)/d);
+  ntype sum = abs((d2 + l1*l1 + ntype(2.0)*l3) - b) * inv_b;
+  sum += abs((ntype(2.0)*d2*l2 + ntype(2.0)*l1*l3) - c) * inv_c;
+  sum += abs((d2*l2*l2 + l3*l3) - d) * inv_d;
   return sum;
 }
 template <class ntype, class cmplx, bool dynamic> 
-ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd_cmplx(ntype a, ntype b,  ntype c, ntype d, cmplx aq, 
-                                                       cmplx bq, cmplx cq, cmplx dq) const
+ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd_cmplx(ntype a, ntype b, ntype c, ntype d,
+                                                              ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
+                                                              cmplx aq, cmplx bq, cmplx cq, cmplx dq) const
 {
   /* Eq. (53) in the manuscript for complex alpha1 (aq), beta1 (bq), alpha2 (cq) and beta2 (dq) */
-  ntype sum;
-  sum = (d==0)?abs(bq*dq):abs((bq*dq-d)/d);
-  sum += (c==0)?abs(bq*cq + aq*dq):abs(((bq*cq + aq*dq) - c)/c);
-  sum +=(b==0)?abs(bq + aq*cq + dq):abs(((bq + aq*cq + dq) - b)/b);
-  sum +=(a==0)?abs(aq + cq):abs(((aq + cq) - a)/a);
+  ntype sum = abs(bq*dq - d) * inv_d;
+  sum += abs((bq*cq + aq*dq) - c) * inv_c;
+  sum += abs((bq + aq*cq + dq) - b) * inv_b;
+  sum += abs((aq + cq) - a) * inv_a;
   return sum;
 }
-template <class ntype, class cmplx, bool dynamic> ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_d(ntype errmin, ntype d, ntype bq, ntype dq) const
+template <class ntype, class cmplx, bool dynamic>
+ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_d(ntype errmin, ntype d, ntype inv_d, ntype bq, ntype dq) const
 {
   /* Eq. (53) in the manuscript for real alpha1 (aq), beta1 (bq), alpha2 (cq) and beta2 (dq)*/
-  ntype sum;
-  if (d==0.0)
-    sum = abs(bq*dq);
-  else
-    sum = abs((bq*dq-d)/d);
-  sum += errmin;
-  return sum;
+  return abs(bq*dq - d) * inv_d + errmin;
 }
-template <class ntype, class cmplx, bool dynamic> ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d, ntype aq, ntype bq, ntype cq, ntype dq) const
+template <class ntype, class cmplx, bool dynamic>
+ntype quartic<ntype, cmplx, dynamic>::oqs_calc_err_abcd(ntype a, ntype b, ntype c, ntype d,
+                                                        ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
+                                                        ntype aq, ntype bq, ntype cq, ntype dq) const
 {
   /* Eq. (53) in the manuscript for real alpha1 (aq), beta1 (bq), alpha2 (cq) and beta2 (dq)*/
-  ntype sum;
-
-  if (d==0.0)
-    sum = abs(bq*dq);
-  else
-    sum = abs((bq*dq-d)/d);
-
-  if (c==0.0)
-    sum += abs(bq*cq + aq*dq);
-  else 
-    sum += abs(((bq*cq + aq*dq) - c)/c);
-
-  if (b==0.0)
-    sum +=abs(bq + aq*cq + dq);
-  else 
-    sum +=abs(((bq + aq*cq + dq) - b)/b);
-  if (a==0.0)
-    sum +=abs(aq + cq);
-  else 
-    sum +=abs(((aq + cq) - a)/a);
+  ntype sum = abs(bq*dq - d) * inv_d;
+  sum += abs((bq*cq + aq*dq) - c) * inv_c;
+  sum += abs((bq + aq*cq + dq) - b) * inv_b;
+  sum += abs((aq + cq) - a) * inv_a;
   return sum;
 }
-template <class ntype, class cmplx, bool dynamic> ntype  quartic<ntype,cmplx, dynamic>::oqs_calc_err_abc(ntype a, ntype b, ntype c, ntype aq, ntype bq, ntype cq, ntype dq) const
+template <class ntype, class cmplx, bool dynamic>
+ntype quartic<ntype,cmplx, dynamic>::oqs_calc_err_abc(ntype a, ntype b, ntype c,
+                                                      ntype inv_a, ntype inv_b, ntype inv_c,
+                                                      ntype aq, ntype bq, ntype cq, ntype dq) const
 {
   /* Eq. (40) in the manuscript */
-  ntype sum;
-  if (c==0.0)
-    sum = abs(bq*cq + aq*dq);
-  else
-    sum = abs(((bq*cq + aq*dq) - c)/c);
-  if (b==0.0)
-  sum +=abs(bq + aq*cq + dq);
-  else 
-  sum +=abs(((bq + aq*cq + dq) - b)/b);
-  if (a==0.0)
-    sum +=abs(aq + cq);
-  else 
-    sum +=abs(((aq + cq) - a)/a);
+  ntype sum = abs((bq*cq + aq*dq) - c) * inv_c;
+  sum += abs((bq + aq*cq + dq) - b) * inv_b;
+  sum += abs((aq + cq) - a) * inv_a;
   return sum;
 }
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::oqs_NRabcd(ntype a, ntype b, ntype c, ntype d, ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const
+template <class ntype, class cmplx, bool dynamic>
+void quartic<ntype,cmplx, dynamic>::oqs_NRabcd(ntype a, ntype b, ntype c, ntype d,
+                                               ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
+                                               ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const
 {
-  /* Newton-Raphson described in sec. 2.3 of the manuscript for complex
+  /* Newton-Raphson described in sec. 2.3 of the manuscript for real
    * coefficients a,b,c,d */
   int iter, k1, k2;
-  ntype x02, errf, errfold, x[4], dx[4], det, Jinv[4][4], fvec[4], vr[4];
-  ntype  errfa, errfmin;
+  ntype x02, errf, errfold, x[4], dx[4], det, Jinv[4][4], fvec[4], inv_vr[4];
+  ntype errfmin;
   ntype xmin[4];
 
   x[0] = AQ;
   x[1] = BQ;
   x[2] = CQ;
   x[3] = DQ;
-  vr[0] = d;
-  vr[1] = c;
-  vr[2] = b;
-  vr[3] = a;
+  inv_vr[0] = inv_d;
+  inv_vr[1] = inv_c;
+  inv_vr[2] = inv_b;
+  inv_vr[3] = inv_a;
   fvec[0] = x[1]*x[3] - d;
   fvec[1] = x[1]*x[2] + x[0]*x[3] - c;
   fvec[2] = x[1] + x[0]*x[2] + x[3] - b;
   fvec[3] = x[0] + x[2] - a; 
-  errf=0;
-  errfa=0;
+  errf = ntype(0);
   for (k1=0; k1 < 4; k1++)
     {
-      if (vr[k1]==0)
-        errf += abs(fvec[k1]);
-      else
-        errf += abs(fvec[k1]/vr[k1]);
-      errfa += abs(fvec[k1]);
+      errf += abs(fvec[k1]) * inv_vr[k1];
       xmin[k1]=x[k1];
     }
   errfmin=errf;
-  if (errf==0)
+  if (errf==ntype(0))
     return;
   for (iter = 0; iter < 20; iter++)
     {
       x02 = x[0]-x[2];
-      det = x[1]*x[1] + x[1]*(-x[2]*x02 - 2.0*x[3]) + x[3]*(x[0]*x02 + x[3]);
-      if (det==0.0)
+      det = x[1]*x[1] + x[1]*(-x[2]*x02 - ntype(2.0)*x[3]) + x[3]*(x[0]*x02 + x[3]);
+      if (det==ntype(0.0))
 	break;
+      ntype inv_det = ntype(1.0) / det;
       Jinv[0][0] = x02;
       Jinv[0][1] = x[3] - x[1];
       Jinv[0][2] = x[1]*x[2] - x[0]*x[3];
@@ -1170,36 +1160,37 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       Jinv[3][3] = x[3]*Jinv[0][2];
       for (k1=0; k1 < 4; k1++)
 	{
-	  dx[k1] = 0;
+	  dx[k1] = ntype(0);
 	  for (k2=0; k2 < 4; k2++)
 	    dx[k1] += Jinv[k1][k2]*fvec[k2];
 	}
-      for (k1=0; k1 < 4; k1++)
+      if (!isinf(inv_det))
 	{
-	  x[k1] += -dx[k1]/det;
+	  for (k1=0; k1 < 4; k1++)
+	    x[k1] += -dx[k1]*inv_det;
+	}
+      else
+	{
+	  for (k1=0; k1 < 4; k1++)
+	    x[k1] += -dx[k1]/det;
 	}
       fvec[0] = x[1]*x[3] - d;
       fvec[1] = x[1]*x[2] + x[0]*x[3] - c;
       fvec[2] = x[1] + x[0]*x[2] + x[3] - b;
       fvec[3] = x[0] + x[2] - a; 
       errfold = errf;
-      errf=0;
-      errfa = 0.0;
+      errf = ntype(0);
       for (k1=0; k1 < 4; k1++)
 	{
-          if (vr[k1]==0)
-            errf += abs(fvec[k1]);
-          else
-            errf += abs(fvec[k1]/vr[k1]);
-          errfa += abs(fvec[k1]);
-        }
+	  errf += abs(fvec[k1]) * inv_vr[k1];
+	}
       if (errf < errfmin)
         {
           errfmin = errf;
           for (k1=0; k1 < 4; k1++)
             xmin[k1]=x[k1];
         }
-      if (errf==0)
+      if (errf==ntype(0))
 	break;
       if (errf >= errfold)
         break;
@@ -1209,14 +1200,22 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   CQ=xmin[2];
   DQ=xmin[3];
 }
+template <class ntype, class cmplx, bool dynamic>
+void quartic<ntype,cmplx, dynamic>::oqs_NRabcd(ntype a, ntype b, ntype c, ntype d, ntype& AQ, ntype& BQ, ntype& CQ, ntype& DQ) const
+{
+  oqs_NRabcd(a, b, c, d, oqs_inv_abs(a), oqs_inv_abs(b), oqs_inv_abs(c), oqs_inv_abs(d), AQ, BQ, CQ, DQ);
+}
 
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmplx d, 
-                  cmplx& AQ, cmplx& BQ, cmplx& CQ, cmplx& DQ)
+template <class ntype, class cmplx, bool dynamic>
+void quartic<ntype,cmplx, dynamic>::NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmplx d,
+                                                 ntype inv_a, ntype inv_b, ntype inv_c, ntype inv_d,
+                                                 cmplx& AQ, cmplx& BQ, cmplx& CQ, cmplx& DQ)
 {
   /* Newton-Raphson described in sec. 2.3 of the manuscript for complex
    * coefficients a,b,c,d */
   int iter, k1, k2;
-  cmplx x02, dx[4], x[4], det, Jinv[4][4], fvec[4], vr[4];
+  cmplx x02, dx[4], x[4], det, Jinv[4][4], fvec[4];
+  ntype inv_vr[4];
   ntype errf, errfold;
   ntype errfmin;
   cmplx xmin[4];
@@ -1224,23 +1223,23 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   x[1] = BQ;
   x[2] = CQ;
   x[3] = DQ;
-  vr[0] = d;
-  vr[1] = c;
-  vr[2] = b;
-  vr[3] = a;
+  inv_vr[0] = inv_d;
+  inv_vr[1] = inv_c;
+  inv_vr[2] = inv_b;
+  inv_vr[3] = inv_a;
   fvec[0] = x[1]*x[3] - d;
   fvec[1] = x[1]*x[2] + x[0]*x[3] - c;
   fvec[2] = x[1] + x[0]*x[2] + x[3] - b;
   fvec[3] = x[0] + x[2] - a; 
-  errf=0;
+  errf = ntype(0);
   for (k1=0; k1 < 4; k1++)
     {
-      errf += (vr[k1]==cmplx(0))?abs(fvec[k1]):abs(fvec[k1]/vr[k1]);
+      errf += abs(fvec[k1]) * inv_vr[k1];
       xmin[k1]=x[k1];
     }
 
   errfmin = errf;
-  if (errf==0)
+  if (errf==ntype(0))
     return;
 
   for (iter = 0; iter < 20; iter++)
@@ -1249,6 +1248,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       det = x[1]*x[1] + x[1]*(-x[2]*x02 - cmplx(2.0)*x[3]) + x[3]*(x[0]*x02 + x[3]);
       if (det==cmplx(0.0))
         break;
+      cmplx inv_det = cmplx(1.0) / det;
       Jinv[0][0] = x02;
       Jinv[0][1] = x[3] - x[1];
       Jinv[0][2] = x[1]*x[2] - x[0]*x[3];
@@ -1267,13 +1267,20 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       Jinv[3][3] = x[3]*Jinv[0][2];
       for (k1=0; k1 < 4; k1++)
         {
-          dx[k1] = 0;
+          dx[k1] = cmplx(0);
           for (k2=0; k2 < 4; k2++)
             dx[k1] += Jinv[k1][k2]*fvec[k2];
         }
-      for (k1=0; k1 < 4; k1++)
+      if (!isinf(inv_det.real()) && !isinf(inv_det.imag()) &&
+          !isnan(inv_det.real()) && !isnan(inv_det.imag()))
         {
-          x[k1] += -dx[k1]/det;
+          for (k1=0; k1 < 4; k1++)
+            x[k1] += -dx[k1]*inv_det;
+        }
+      else
+        {
+          for (k1=0; k1 < 4; k1++)
+            x[k1] += -dx[k1]/det;
         }
 
       fvec[0] = x[1]*x[3] - d;
@@ -1282,10 +1289,10 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       fvec[3] = x[0] + x[2] - a; 
 
       errfold = errf;
-      errf=0;
+      errf = ntype(0);
       for (k1=0; k1 < 4; k1++)
         {
-          errf += (vr[k1]==cmplx(0))?abs(fvec[k1]):abs(fvec[k1]/vr[k1]);
+          errf += abs(fvec[k1]) * inv_vr[k1];
         }
       if (errf < errfmin)
         {
@@ -1293,7 +1300,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
           for (k1=0; k1 < 4; k1++)
             xmin[k1]=x[k1];
         }
-      if (errf==0)
+      if (errf==ntype(0))
         break;
       if (errf >= errfold)
         {
@@ -1304,6 +1311,14 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   BQ=xmin[1];
   CQ=xmin[2];
   DQ=xmin[3];
+}
+template <class ntype, class cmplx, bool dynamic>
+void quartic<ntype,cmplx, dynamic>::NRabcdCCmplx(cmplx a, cmplx b, cmplx c, cmplx d,
+                                                 cmplx& AQ, cmplx& BQ, cmplx& CQ, cmplx& DQ)
+{
+  NRabcdCCmplx(a, b, c, d,
+               oqs_inv_abs_cmplx(a), oqs_inv_abs_cmplx(b), oqs_inv_abs_cmplx(c), oqs_inv_abs_cmplx(d),
+               AQ, BQ, CQ, DQ);
 }
 
 template <class ntype, class cmplx, bool dynamic> void  quartic<ntype,cmplx, dynamic>::oqs_solve_quadratic(ntype a, ntype b, cmplx roots[2]) const
@@ -1364,6 +1379,10 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       oqs_calc_phi0(a,b,c,d,phi0,1);
     }
   //cout << setprecision(50) << "phi0=" << phi0 << "\n";
+  const ntype inv_a = oqs_inv_abs(a);
+  const ntype inv_b = oqs_inv_abs(b);
+  const ntype inv_c = oqs_inv_abs(c);
+  const ntype inv_d = oqs_inv_abs(d);
   l1=a/ntype(2.0);          /* eq. (4) */                                        
   l3=b/ntype(6.0)+phi0/ntype(2.0);   /* eq. (6) */                                
   del2=c-a*l3;     /* defined just after eq. (20) */                             
@@ -1376,22 +1395,23 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     {
       d2m[nsol] = bl311;  
       l2m[nsol] = del2/(2.0*d2m[nsol]);   
-      res[nsol] = oqs_calc_err_ldlt(b,c,d,d2m[nsol], l1, l2m[nsol], l3);
+      res[nsol] = oqs_calc_err_ldlt(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
       nsol++;
     }
   if (del2!=0)
     {
-      l2m[nsol]=2*dml3l3/del2;
-      if (l2m[nsol]!=0)
+      const ntype l2_alt = ntype(2.0)*dml3l3/del2;
+      if (l2_alt!=ntype(0))
 	{
-  	  d2m[nsol]=del2/(2*l2m[nsol]);
-	  res[nsol] = oqs_calc_err_ldlt(b,c,d,d2m[nsol], l1, l2m[nsol], l3);
+	  l2m[nsol] = l2_alt;
+  	  d2m[nsol] = del2/(ntype(2.0)*l2_alt);
+	  res[nsol] = oqs_calc_err_ldlt(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
 	  nsol++;
 	}
 
       d2m[nsol] = bl311;
-      l2m[nsol] = 2.0*dml3l3/del2;
-      res[nsol] = oqs_calc_err_ldlt(b,c,d,d2m[nsol], l1, l2m[nsol], l3);
+      l2m[nsol] = l2_alt;
+      res[nsol] = oqs_calc_err_ldlt(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
       nsol++;
     }
 
@@ -1434,17 +1454,17 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	  if (dq !=0)
 	    {
 	      aqv[nsol] = (c - bq*cq)/dq;    /* eq. (37) */
-	      errv[nsol]=oqs_calc_err_abc(a, b, c, aqv[nsol], bq, cq, dq);
+	      errv[nsol]=oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
 	      nsol++;
 	    }
 	  if (cq != 0) 
 	    {
 	      aqv[nsol] = (b - dq - bq)/cq;  /* eq. (38) */
-	      errv[nsol] = oqs_calc_err_abc(a, b, c, aqv[nsol], bq, cq, dq);
+	      errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
 	      nsol++;
 	    }
 	  aqv[nsol] = a - cq;                /* eq. (39) */
-	  errv[nsol] = oqs_calc_err_abc(a, b, c, aqv[nsol], bq, cq, dq);
+	  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aqv[nsol], bq, cq, dq);
 	  nsol++;
 	  /* we select the value of aq (i.e. alpha1 in the manuscript) which minimizes errors */
 	  for (k=0; k < nsol; k++)
@@ -1463,17 +1483,17 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	  if (bq != 0)
 	    { 
 	      cqv[nsol] = (c - aq*dq)/bq;              /* eq. (44) */
-	      errv[nsol] = oqs_calc_err_abc(a, b, c, aq, bq, cqv[nsol], dq);
+	      errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
 	      nsol++;
 	    }
 	  if (aq != 0)
 	    {
 	      cqv[nsol] = (b - bq - dq)/aq;            /* eq. (45) */
-	      errv[nsol] = oqs_calc_err_abc(a, b, c, aq, bq, cqv[nsol], dq);
+	      errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
 	      nsol++;
 	    }
 	  cqv[nsol] = a - aq;                          /*  eq. (46) */
-	  errv[nsol] = oqs_calc_err_abc(a, b, c, aq, bq, cqv[nsol], dq);
+	  errv[nsol] = oqs_calc_err_abc(a, b, c, inv_a, inv_b, inv_c, aq, bq, cqv[nsol], dq);
 	  nsol++;	  
 	  /* we select the value of cq (i.e. alpha2 in the manuscript) which minimizes errors */
 	  for (k=0; k < nsol; k++)
@@ -1518,12 +1538,12 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       const ntype d3 = d - l3*l3;
       ntype err0 = 0;
       if (realcase[0]==1)
-	err0 = oqs_calc_err_d(errmin, d, bq, dq);
+	err0 = oqs_calc_err_d(errmin, d, inv_d, bq, dq);
       else if (realcase[0]==0)
 	{
 	  const cmplx acx(l1, acx_im);
 	  const cmplx bcx(l3, bcx_im);
-	  err0 = oqs_calc_err_abcd_cmplx(a, b, c, d, acx, bcx, conj(acx), conj(bcx));
+	  err0 = oqs_calc_err_abcd_cmplx(a, b, c, d, inv_a, inv_b, inv_c, inv_d, acx, bcx, conj(acx), conj(bcx));
 	}
       if (d3 <= 0)
 	{
@@ -1537,7 +1557,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	    dq1=d/bq1;                                        
 	  else if(abs(dq1) > abs(bq1))
 	    bq1=d/dq1;                                       
-	  const ntype err1 = oqs_calc_err_abcd(a, b, c, d, aq1, bq1, cq1, dq1); /* eq. (53) */
+	  const ntype err1 = oqs_calc_err_abcd(a, b, c, d, inv_a, inv_b, inv_c, inv_d, aq1, bq1, cq1, dq1); /* eq. (53) */
 	  if (realcase[0]==-1 || err1 < err0)
 	    {
 	      whichcase=1; // d2 = 0
@@ -1555,7 +1575,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	  const cmplx bcx1(l3, sd3);
 	  const cmplx ccx1(l1);
 	  const cmplx dcx1 = conj(bcx1);
-	  const ntype err1 = oqs_calc_err_abcd_cmplx(a, b, c, d, acx1, bcx1, ccx1, dcx1);
+	  const ntype err1 = oqs_calc_err_abcd_cmplx(a, b, c, d, inv_a, inv_b, inv_c, inv_d, acx1, bcx1, ccx1, dcx1);
 	  if (realcase[0]==-1 || err1 < err0)
 	    {
 	      whichcase=1; // d2 = 0
@@ -1568,7 +1588,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     {
       /* if alpha1, beta1, alpha2 and beta2 are real first refine 
        * the coefficient through a Newton-Raphson */
-      oqs_NRabcd(a,b,c,d,aq,bq,cq,dq);      
+      oqs_NRabcd(a,b,c,d,inv_a,inv_b,inv_c,inv_d,aq,bq,cq,dq);      
       /* finally calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
       oqs_solve_quadratic(aq,bq,&roots[0]);
       oqs_solve_quadratic(cq,dq,&roots[2]);
@@ -1687,6 +1707,10 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       oqs_calc_phi0_cmplx(a,b,c,d,phi0, 1);
     }
 
+  const ntype inv_a = oqs_inv_abs_cmplx(a);
+  const ntype inv_b = oqs_inv_abs_cmplx(b);
+  const ntype inv_c = oqs_inv_abs_cmplx(c);
+  const ntype inv_d = oqs_inv_abs_cmplx(d);
   l1=a/cmplx(2);        /* eq. (16) */                                        
   l3=b/cmplx(6)+phi0/cmplx(2); /* eq. (18) */                                
   del2=c-a*l3;   /* defined just after eq. (27) */                               
@@ -1698,22 +1722,23 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
     {
       d2m[nsol] = bl311;  
       l2m[nsol] = del2/(cmplx(2.0)*d2m[nsol]);   
-      res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,d2m[nsol], l1, l2m[nsol], l3);
+      res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
       nsol++;
     }
   if (del2!=cmplx(0))
     {
-      l2m[nsol]=cmplx(2)*dml3l3/del2;
-      if (l2m[nsol]!=cmplx(0))
+      const cmplx l2_alt = cmplx(2.0)*dml3l3/del2;
+      if (l2_alt!=cmplx(0))
         {
-          d2m[nsol]=del2/(cmplx(2)*l2m[nsol]);
-          res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,d2m[nsol], l1, l2m[nsol], l3);
+          l2m[nsol] = l2_alt;
+          d2m[nsol] = del2/(cmplx(2.0)*l2_alt);
+          res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
           nsol++;
         }
 
       d2m[nsol] = bl311;
-      l2m[nsol] = cmplx(2.0)*dml3l3/del2;
-      res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,d2m[nsol], l1, l2m[nsol], l3);
+      l2m[nsol] = l2_alt;
+      res[nsol] = oqs_calc_err_ldlt_cmplx(b,c,d,inv_b,inv_c,inv_d,d2m[nsol], l1, l2m[nsol], l3);
       nsol++;
     }
   if (nsol==0)
@@ -1750,17 +1775,17 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       if (dcx != cmplx(0))
         {
           acxv[nsol] = (c - bcx*ccx)/dcx;   /* see eqs. (47) */
-          errv[nsol]=oqs_calc_err_abc_cmplx(a, b, c, acxv[nsol], bcx, ccx, dcx);
+          errv[nsol]=oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
           nsol++;
         }
       if (ccx != cmplx(0)) 
         {
           acxv[nsol] = (b - dcx - bcx)/ccx;  /* see eqs. (47) */
-          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, acxv[nsol], bcx, ccx, dcx);
+          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
           nsol++;
         }
       acxv[nsol] = a - ccx;                  /* see eqs. (47) */ 
-      errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, acxv[nsol], bcx, ccx, dcx);
+      errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acxv[nsol], bcx, ccx, dcx);
       nsol++;
       /* we select the value of acx (i.e. alpha1 in the manuscript) which minimizes errors */
       for (k=0; k < nsol; k++)
@@ -1779,17 +1804,17 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
       if (bcx != cmplx(0))
         { 
           ccxv[nsol] = (c - acx*dcx)/bcx;      /* see eqs. (53) */
-          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, acx, bcx, ccxv[nsol], dcx);
+          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
           nsol++;
         }
       if (acx != cmplx(0))
         {
           ccxv[nsol] = (b - bcx - dcx)/acx;    /* see eqs. (53) */
-          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, acx, bcx, ccxv[nsol], dcx);
+          errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
           nsol++;
         }
       ccxv[nsol] = a - acx;                    /* see eqs. (53) */
-      errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, acx, bcx, ccxv[nsol], dcx);
+      errv[nsol] = oqs_calc_err_abc_cmplx(a, b, c, inv_a, inv_b, inv_c, acx, bcx, ccxv[nsol], dcx);
       nsol++;     
       /* we select the value of ccx (i.e. alpha2 in the manuscript) which minimizes errors */
       for (k=0; k < nsol; k++)
@@ -1807,7 +1832,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   if (check_always_d20 || abs(d2) <= fact_d0*(abs(cmplx(2.)*b/cmplx(3.)) + abs(phi0) + abs(l1*l1))) 
     {
       const cmplx d3 = d - l3*l3;
-      const ntype err0 = oqs_calc_err_d_ccmplx(errmin, d, bcx, dcx);
+      const ntype err0 = oqs_calc_err_d_ccmplx(errmin, d, inv_d, bcx, dcx);
       const cmplx smd3 = sqrt(-d3);
       const cmplx acx1 = l1;  
       cmplx bcx1 = l3 + smd3;
@@ -1818,7 +1843,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
         dcx1=d/bcx1;                                        
       else if(abs(dcx1) > abs(bcx1))
         bcx1=d/dcx1;                                       
-      const ntype err1 = oqs_calc_err_abcd_ccmplx(a, b, c, d, acx1, bcx1, ccx1, dcx1);
+      const ntype err1 = oqs_calc_err_abcd_ccmplx(a, b, c, d, inv_a, inv_b, inv_c, inv_d, acx1, bcx1, ccx1, dcx1);
       if (d2==cmplx(0) || err1 < err0)
         {
           acx = acx1;
@@ -1841,7 +1866,7 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   else
     {
       /* first refine the coefficient through a Newton-Raphson */
-      NRabcdCCmplx(a,b,c,d,acx,bcx,ccx,dcx);
+      NRabcdCCmplx(a,b,c,d,inv_a,inv_b,inv_c,inv_d,acx,bcx,ccx,dcx);
       /* finally calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
       cmplx cdiskr=sqrt(acx*acx-cmplx(4.0)*bcx);
       cmplx zx1 = -cmplx(0.5)*(acx+cdiskr);
