@@ -410,6 +410,111 @@ TEST_CASE("cmplx_randomized_and_invariances") {
   }
 }
 
+// ============================================================================
+// 7. O6a & O6b Complex Fast Paths: d == 0 Cubic Deflation & Biquadratic
+// ============================================================================
+TEST_CASE("o6_cmplx_d0_and_biquadratic_fast_paths") {
+  auto has_exact_zero = [](const pvector<cd, 4>& r) {
+    for (int i = 0; i < 4; ++i) {
+      if (r.v[i] == cd(0.0, 0.0)) return true;
+    }
+    return false;
+  };
+
+  // Complex d == 0: quadruple/triple/double zero, general/spread/clustered/overflow/underflow
+  {
+    std::array<cd, 5> c0 = {cd(0), cd(0), cd(0), cd(0), cd(1)};
+    auto r0 = solve_cmplx_double(c0);
+    std::array<cd, 4> ex0 = {cd(0), cd(0), cd(0), cd(0)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r0, ex0), 1e-15);
+
+    // Double zero + complex quadratic
+    std::array<cd, 4> ex_c0 = {cd(0), cd(0), cd(1.0, 2.0), cd(-3.0, 4.0)};
+    auto cc0 = qtest::coeffs_from_cmplx_roots<double, cd>(ex_c0);
+    cc0[0] = cd(0);
+    cc0[1] = cd(0);
+    auto rc0 = solve_cmplx_double(cc0);
+    CHECK(has_exact_zero(rc0));
+    CHECK_LE(qtest::max_root_rel_error<double>(rc0, ex_c0), 1e-14);
+
+    // Double zero + overflow & underflow complex quadratic
+    std::array<cd, 5> cq_ov = {cd(0), cd(0), cd(1.0, 1.0), cd(1e200, 1e200), cd(1)};
+    auto rq_ov = solve_cmplx_double(cq_ov);
+    CHECK(qtest::all_roots_finite<double>(rq_ov));
+    CHECK(has_exact_zero(rq_ov));
+
+    std::array<cd, 5> cq_un = {cd(0), cd(0), cd(1e-300, -1e-300), cd(1e-200, 1e-200), cd(1)};
+    auto rq_un = solve_cmplx_double(cq_un);
+    CHECK(qtest::all_roots_finite<double>(rq_un));
+    CHECK(has_exact_zero(rq_un));
+
+    // Single zero + general, spread, small+2big, clustered, triple complex roots
+    std::vector<std::pair<std::array<cd, 4>, double>> d0_cases = {
+        {{cd(0), cd(1.0, 2.0), cd(-3.0, 1.5), cd(2.0, -4.0)}, 1e-13},
+        {{cd(0), cd(1e9, 2e8), cd(-1e3, 2e3), cd(1.0, -0.5)}, 1e-12},
+        {{cd(0), cd(1.0, -0.5), cd(1e9, 2e8), cd(-2e9, 1e9)}, 1e-11},
+        {{cd(0), cd(1e-6, 2e-7), cd(1e6, 1e5), cd(1e6, 1.0001e5)}, 1e-9},
+        {{cd(0), cd(2.003, 1.0), cd(2.002, 1.001), cd(2.001, 1.002)}, 1e-7},
+        {{cd(0), cd(5.0, -3.0), cd(5.0, -3.0), cd(5.0, -3.0)}, 1e-4},
+    };
+    for (const auto& dc : d0_cases) {
+      std::array<cld, 4> rld = {
+          cld(dc.first[0].real(), dc.first[0].imag()),
+          cld(dc.first[1].real(), dc.first[1].imag()),
+          cld(dc.first[2].real(), dc.first[2].imag()),
+          cld(dc.first[3].real(), dc.first[3].imag())
+      };
+      auto cld_c = qtest::coeffs_from_cmplx_roots<long double, cld>(rld);
+      std::array<cd, 5> c;
+      for (int i = 0; i < 5; ++i) {
+        c[i] = cd(static_cast<double>(cld_c[i].real()), static_cast<double>(cld_c[i].imag()));
+      }
+      c[0] = cd(0.0, 0.0);
+      auto r = solve_cmplx_double(c);
+      CHECK(qtest::all_roots_finite<double>(r));
+      CHECK(has_exact_zero(r));
+      CHECK_LE(qtest::max_root_rel_error<double>(r, dc.first), dc.second);
+      CHECK_LE(qtest::vieta_backward_error<double>(c, r), 1e-11);
+    }
+
+    // Overflow & underflow scaling in complex d == 0 cubic
+    std::array<cd, 5> c_huge = {cd(0), cd(1e307, -1e307), cd(0), cd(0), cd(1)};
+    auto r_huge = solve_cmplx_double(c_huge);
+    CHECK(qtest::all_roots_finite<double>(r_huge));
+    CHECK(has_exact_zero(r_huge));
+
+    std::array<cd, 5> c_tiny = {cd(0), cd(1e-300, 1e-300), cd(0), cd(0), cd(1)};
+    auto r_tiny = solve_cmplx_double(c_tiny);
+    CHECK(qtest::all_roots_finite<double>(r_tiny));
+    CHECK(has_exact_zero(r_tiny));
+
+    // Extreme cs underflow guard in complex d == 0: x*(x - 1e153)^2*(x - 1e-200)
+    std::array<cd, 5> c_ux = {cd(0), cd(-1e106, 0.0), cd(1e306, 0.0), cd(-2e153, 0.0), cd(1)};
+    auto r_ux = solve_cmplx_double(c_ux);
+    CHECK(qtest::all_roots_finite<double>(r_ux));
+    CHECK(has_exact_zero(r_ux));
+  }
+
+  // Complex biquadratic (a == 0 && c == 0)
+  {
+    std::vector<std::array<cd, 5>> biq_cases = {
+        {cd(3.0, -4.0), cd(0), cd(1.0, 2.0), cd(0), cd(1)},
+        {cd(3.0, 4.0), cd(0), cd(0.0, 0.0), cd(0), cd(1)},
+        {cd(0.0, 2.0), cd(0), cd(2.0, 2.0), cd(0), cd(1)},  // (x^2 + 1 + i)^2
+        {cd(1.0, 2.0), cd(0), cd(1e200, 1e200), cd(0), cd(1)},
+        {cd(1e-300, -1e-300), cd(0), cd(1e-200, 1e-200), cd(0), cd(1)},
+    };
+    for (const auto& bc : biq_cases) {
+      auto r = solve_cmplx_double(bc);
+      CHECK(qtest::all_roots_finite<double>(r));
+      // Check Vieta backward error for non-extreme cases
+      if (std::abs(bc[2]) < 1e100 && std::abs(bc[0]) > 1e-100) {
+        CHECK_LE(qtest::vieta_backward_error<double>(bc, r), 1e-13);
+      }
+    }
+  }
+}
+
 int main(int argc, char** argv) {
   return qtest::run_all(argc, argv);
 }

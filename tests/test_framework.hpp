@@ -219,6 +219,18 @@ struct QuarticTestAccess {
   static void solve_quadratic(Q& q, T a, T b, C roots[2]) {
     q.oqs_solve_quadratic(a, b, roots);
   }
+  template <class Q, class T, class C>
+  static void solve_quadratic_safe(Q& q, T a, T b, C roots[2]) {
+    q.oqs_solve_quadratic_safe(a, b, roots);
+  }
+  template <class Q, class T>
+  static int solve_quadratic_real_safe(Q& q, T a, T b, T roots[2]) {
+    return q.oqs_solve_quadratic_real_safe(a, b, roots);
+  }
+  template <class Q, class T>
+  static int check_case2_double_real_root(Q& q, T l1, T l2, T l3, T rfact, T roots[4]) {
+    return q.oqs_check_case2_double_real_root(l1, l2, l3, rfact, roots);
+  }
   template <class Q, class T>
   static T get_meps(const Q& q) {
     return q.meps;

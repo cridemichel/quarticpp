@@ -913,6 +913,547 @@ TEST_CASE("o1_lazy_cmonc_eval_and_non_monic_extremes") {
   }
 }
 
+// ============================================================================
+// 11. O6a Tests: Exact d == 0 Cubic Deflation Fast Path
+// ============================================================================
+TEST_CASE("o6a_exact_d0_cubic_deflation") {
+  auto has_exact_zero = [](const pvector<cd, 4>& r) {
+    for (int i = 0; i < 4; ++i) {
+      if (r.v[i] == cd(0.0, 0.0)) return true;
+    }
+    return false;
+  };
+
+  struct D0Spec {
+    const char* label;
+    std::array<cld, 4> roots;
+    double tol;
+    bool check_vieta;
+  };
+
+  std::vector<D0Spec> specs = {
+      {"quadruple_zero",       {cld(0), cld(0), cld(0), cld(0)}, 1e-15, true},
+      {"triple_zero",          {cld(0), cld(0), cld(0), cld(5.0L)}, 1e-15, true},
+      {"double_zero_real",     {cld(0), cld(0), cld(1.0L), cld(2.0L)}, 1e-15, true},
+      {"double_zero_cmplx",    {cld(0), cld(0), cld(-1.0L, 2.0L), cld(-1.0L, -2.0L)}, 1e-15, true},
+      {"single_zero_distinct", {cld(0), cld(1.0L), cld(2.0L), cld(-3.0L)}, 1e-14, true},
+      {"single_zero_spread",   {cld(0), cld(1e9L), cld(1e3L), cld(1.0L)}, 1e-14, true},
+      {"single_zero_sym_big",  {cld(0), cld(-1e9L), cld(1e9L), cld(1.0L)}, 1e-14, true},
+      {"single_zero_small_2big",{cld(0), cld(1.0L), cld(1e9L), cld(2e9L)}, 1e-13, true},
+      {"single_zero_clustered",{cld(0), cld(2.003L), cld(2.002L), cld(2.001L)}, 1e-8, true},
+      {"single_zero_triple",   {cld(0), cld(1000.0L), cld(1000.0L), cld(1000.0L)}, 1e-14, true},
+      {"single_zero_dbl_tiny", {cld(0), cld(1000.0L), cld(1000.0L), cld(1e-15L)}, 1e-13, true},
+      {"single_zero_dbl_big",  {cld(0), cld(1e14L), cld(1e7L), cld(1e7L)}, 1e-7, true},
+      {"single_zero_pure_cub", {cld(0), cld(-2.0L), cld(1.0L, std::sqrt(3.0L)), cld(1.0L, -std::sqrt(3.0L))}, 1e-14, true},
+      {"single_zero_big_r_cmplx",{cld(0), cld(1e7L), cld(1.0L, 2.0L), cld(1.0L, -2.0L)}, 1e-14, true},
+      {"single_zero_sml_r_cmplx",{cld(0), cld(1e-6L), cld(1e6L, 1e5L), cld(1e6L, -1e5L)}, 1e-13, true},
+      {"single_zero_huge_rescale",{cld(0), cld(1e154L), cld(1e152L), cld(10.0L)}, 1e-13, false},
+      {"single_zero_huge_tiny_dbl",{cld(0), cld(1e154L), cld(1e-10L), cld(1e-10L)}, 1e-7, false},
+  };
+
+  for (const auto& sp : specs) {
+    auto coeff = qtest::coeffs_from_real_roots_ld<double>(sp.roots);
+    coeff[0] = 0.0;  // ensure exact d == 0
+    auto r = solve_real_double(coeff);
+    CHECK(qtest::all_roots_finite<double>(r));
+    CHECK(has_exact_zero(r));
+    std::array<cd, 4> ex;
+    for (int i = 0; i < 4; ++i) {
+      ex[i] = cd(static_cast<double>(sp.roots[i].real()), static_cast<double>(sp.roots[i].imag()));
+    }
+    double err = qtest::max_root_rel_error<double>(r, ex);
+    if (err > sp.tol) {
+      std::cerr << "  O6a case " << sp.label << " max rel err = " << err << " > tol " << sp.tol << "\n";
+    }
+    CHECK_LE(err, sp.tol);
+    if (sp.check_vieta) {
+      std::array<cd, 5> cc = {coeff[0], coeff[1], coeff[2], coeff[3], coeff[4]};
+      CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-12);
+    }
+  }
+
+  // Overflow/underflow edge cases directly in cubic & quadratic deflation
+  {
+    // x(x^3 + 1e307) = 0 (ac > maxf2)
+    pvector<cd, 4> r;
+    solve_monic(0.0, 0.0, 1e307, 0.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    CHECK(has_exact_zero(r));
+    double cr = std::cbrt(1e307);
+    std::array<cd, 4> ex = {cd(0), cd(-cr), cd(0.5 * cr, 0.5 * std::sqrt(3.0) * cr),
+                            cd(0.5 * cr, -0.5 * std::sqrt(3.0) * cr)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex), 1e-13);
+
+    // x(x^3 + 1e-300) = 0 (underflow scaling: aa < minf3 && ab < minf2 && ac < minf2)
+    solve_monic(0.0, 0.0, 1e-300, 0.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    CHECK(has_exact_zero(r));
+    double cr_s = 1e-100;
+    std::array<cd, 4> ex_s = {cd(0), cd(-cr_s), cd(0.5 * cr_s, 0.5 * std::sqrt(3.0) * cr_s),
+                              cd(0.5 * cr_s, -0.5 * std::sqrt(3.0) * cr_s)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex_s), 1e-13);
+
+    // x^2(x^2 + 1e200*x + 1.0) = 0 (quadratic overflow safe, real)
+    solve_monic(1e200, 1.0, 0.0, 0.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> ex_q1 = {cd(0), cd(0), cd(-1e200), cd(-1e-200)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex_q1), 1e-14);
+
+    // x^2(x^2 + 1e307) = 0 (quadratic overflow safe, complex)
+    solve_monic(0.0, 1e307, 0.0, 0.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    double sq = std::sqrt(1e307);
+    std::array<cd, 4> ex_q2 = {cd(0), cd(0), cd(0, sq), cd(0, -sq)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex_q2), 1e-14);
+
+    // x^2(x^2 - 1e-200*x - 1e-200) = 0 (quadratic underflow safe, real)
+    solve_monic(-1e-200, -1e-200, 0.0, 0.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> ex_q3 = {cd(0), cd(0), cd(1e-100), cd(-1e-100)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex_q3), 1e-14);
+
+    // x^2(x^2 + 1e-300) = 0 (quadratic underflow safe, complex)
+    solve_monic(0.0, 1e-300, 0.0, 0.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> ex_q4 = {cd(0), cd(0), cd(0, 1e-150), cd(0, -1e-150)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex_q4), 1e-14);
+
+    // Extreme underflow of cs after rescaling: x(x - 1e153)^2(x - 1e-200) = 0
+    // a = -2e153, b = 1e306, c = -1e106
+    solve_monic(-2e153, 1e306, -1e106, 0.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    CHECK(has_exact_zero(r));
+    std::array<cd, 4> ex_u = {cd(0), cd(1e-200), cd(1e153), cd(1e153)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex_u), 1e-13);
+
+    // Non-monic d == 0 with negative/huge/tiny leading coefficient
+    for (double lead : {-5.0, 1e-100, 1e100}) {
+      std::array<double, 5> cn = {0.0, 6.0 * lead, -7.0 * lead, 0.0, lead};
+      auto rn = solve_real_double(cn);
+      CHECK(has_exact_zero(rn));
+      std::array<cd, 4> exn = {cd(0), cd(1), cd(2), cd(-3)};
+      CHECK_LE(qtest::max_root_rel_error<double>(rn, exn), 1e-14);
+    }
+
+    // float & long double precision
+    pvector<std::complex<float>, 4> rf;
+    solve_monic(0.0f, -7.0f, 6.0f, 0.0f, rf);
+    std::array<std::complex<float>, 4> exf = {0.0f, 1.0f, 2.0f, -3.0f};
+    CHECK_LE(qtest::max_root_rel_error<float>(rf, exf), 1e-6f);
+
+    pvector<cld, 4> rld;
+    solve_monic(0.0L, -7.0L, 6.0L, 0.0L, rld);
+    std::array<cld, 4> exld = {cld(0.0L), cld(1.0L), cld(2.0L), cld(-3.0L)};
+    CHECK_LE(qtest::max_root_rel_error<long double>(rld, exld), 1e-16L);
+  }
+
+  // Randomized d == 0 stress test
+  {
+    std::mt19937_64 rng(60601ULL);
+    std::uniform_real_distribution<double> u(-5.0, 5.0);
+    for (int t = 0; t < 100; ++t) {
+      double a = u(rng), b = u(rng), c = u(rng);
+      pvector<cd, 4> r;
+      solve_monic(a, b, c, 0.0, r);
+      CHECK(qtest::all_roots_finite<double>(r));
+      CHECK(has_exact_zero(r));
+      std::array<cd, 5> cc = {0.0, c, b, a, 1.0};
+      CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-12);
+    }
+  }
+}
+
+// ============================================================================
+// 12. O6b Tests: Biquadratic Fast Path (a == 0 && c == 0) & Non-Biquadratic Case 3
+// ============================================================================
+TEST_CASE("o6b_biquadratic_fast_path_and_case3_coverage") {
+  // Exact & near-degenerate biquadratics across all discriminant/sign combinations
+  {
+    pvector<cd, 4> r;
+
+    // x^4 + 6x^2 + 25 = 0 (b > 0, diskr < 0)
+    solve_monic(0.0, 6.0, 0.0, 25.0, r);
+    std::array<cd, 4> ex1 = {cd(1, 2), cd(1, -2), cd(-1, 2), cd(-1, -2)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex1), 1e-15);
+
+    // x^4 - 6x^2 + 25 = 0 (b < 0, diskr < 0)
+    solve_monic(0.0, -6.0, 0.0, 25.0, r);
+    std::array<cd, 4> ex2 = {cd(2, 1), cd(2, -1), cd(-2, 1), cd(-2, -1)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex2), 1e-15);
+
+    // x^4 + 1 = 0 (b == 0, d > 0)
+    solve_monic(0.0, 0.0, 0.0, 1.0, r);
+    double s2 = std::sqrt(0.5);
+    std::array<cd, 4> ex3 = {cd(s2, s2), cd(s2, -s2), cd(-s2, s2), cd(-s2, -s2)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex3), 1e-15);
+
+    // x^4 - 16 = 0 (b == 0, d < 0)
+    solve_monic(0.0, 0.0, 0.0, -16.0, r);
+    std::array<cd, 4> ex4 = {cd(2, 0), cd(-2, 0), cd(0, 2), cd(0, -2)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex4), 1e-15);
+
+    // (x^2 - 1)(x^2 - 4) = x^4 - 5x^2 + 4 (4 real roots)
+    solve_monic(0.0, -5.0, 0.0, 4.0, r);
+    std::array<cd, 4> ex5 = {cd(2, 0), cd(-2, 0), cd(1, 0), cd(-1, 0)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex5), 1e-15);
+
+    // (x^2 - 1)^2 = x^4 - 2x^2 + 1 (two double real roots)
+    solve_monic(0.0, -2.0, 0.0, 1.0, r);
+    std::array<cd, 4> ex6 = {cd(1, 0), cd(-1, 0), cd(1, 0), cd(-1, 0)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex6), 1e-15);
+
+    // (x^2 + 1)^2 = x^4 + 2x^2 + 1 (two double imaginary roots)
+    solve_monic(0.0, 2.0, 0.0, 1.0, r);
+    std::array<cd, 4> ex7 = {cd(0, 1), cd(0, -1), cd(0, 1), cd(0, -1)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex7), 1e-15);
+
+    // (x^2 - 9)(x^2 + 4) = x^4 - 5x^2 - 36 (2 real + 2 purely imaginary)
+    solve_monic(0.0, -5.0, 0.0, -36.0, r);
+    std::array<cd, 4> ex8 = {cd(3, 0), cd(-3, 0), cd(0, 2), cd(0, -2)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex8), 1e-15);
+
+    // Near-double complex biquadratics (test cancellation-free u, v for both b > 0 and b < 0)
+    solve_monic(0.0, 2.0, 0.0, 1.0 + 1e-14, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 5> cnd1 = {1.0 + 1e-14, 0.0, 2.0, 0.0, 1.0};
+    CHECK_LE(qtest::vieta_backward_error<double>(cnd1, r), 1e-14);
+
+    solve_monic(0.0, -2.0, 0.0, 1.0 + 1e-14, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 5> cnd2 = {1.0 + 1e-14, 0.0, -2.0, 0.0, 1.0};
+    CHECK_LE(qtest::vieta_backward_error<double>(cnd2, r), 1e-14);
+
+    // Overflow rescaling in biquadratic: huge real, huge imag, huge complex (b>0 and b<0)
+    solve_monic(0.0, -1e300, 0.0, 1.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> exh1 = {cd(1e150), cd(-1e150), cd(1e-150), cd(-1e-150)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, exh1), 1e-14);
+
+    solve_monic(0.0, 1e300, 0.0, 1.0, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> exh2 = {cd(0, 1e150), cd(0, -1e150), cd(0, 1e-150), cd(0, -1e-150)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, exh2), 1e-14);
+
+    solve_monic(0.0, 6e150, 0.0, 25e300, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> exh3 = {cd(1e75, 2e75), cd(1e75, -2e75), cd(-1e75, 2e75), cd(-1e75, -2e75)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, exh3), 1e-14);
+
+    solve_monic(0.0, -6e150, 0.0, 25e300, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> exh4 = {cd(2e75, 1e75), cd(2e75, -1e75), cd(-2e75, 1e75), cd(-2e75, -1e75)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, exh4), 1e-14);
+
+    // Underflow rescaling in biquadratic: normal tiny b, d (< minf2 = 1.49e-153)
+    solve_monic(0.0, -5e-154, 0.0, 4e-308, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> ext1 = {cd(2e-77), cd(-2e-77), cd(1e-77), cd(-1e-77)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ext1), 1e-14);
+
+    solve_monic(0.0, 6e-154, 0.0, 25e-308, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> ext2 = {cd(1e-77, 2e-77), cd(1e-77, -2e-77), cd(-1e-77, 2e-77), cd(-1e-77, -2e-77)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ext2), 1e-14);
+
+    // Subnormal d (~13-bit input mantissa precision) still stays finite and accurate to input precision
+    solve_monic(0.0, -5e-160, 0.0, 4e-320, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> ext_sub = {cd(2e-80), cd(-2e-80), cd(1e-80), cd(-1e-80)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ext_sub), 1e-4);
+
+    // Extreme underflow of y2 = d / y1 -> 0: b = -1e300, d = 1e-100
+    solve_monic(0.0, -1e300, 0.0, 1e-100, r);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 4> ex_y2z = {cd(1e150), cd(-1e150), cd(0.0), cd(0.0)};
+    CHECK_LE(qtest::max_root_rel_error<double>(r, ex_y2z), 1e-14);
+
+    // float & long double precision
+    pvector<std::complex<float>, 4> rf;
+    solve_monic(0.0f, 6.0f, 0.0f, 25.0f, rf);
+    std::array<std::complex<float>, 4> exf = {
+        std::complex<float>(1, 2), std::complex<float>(1, -2),
+        std::complex<float>(-1, 2), std::complex<float>(-1, -2)
+    };
+    CHECK_LE(qtest::max_root_rel_error<float>(rf, exf), 1e-6f);
+
+    pvector<cld, 4> rld;
+    solve_monic(0.0L, 6.0L, 0.0L, 25.0L, rld);
+    std::array<cld, 4> exld = {cld(1, 2), cld(1, -2), cld(-1, 2), cld(-1, -2)};
+    CHECK_LE(qtest::max_root_rel_error<long double>(rld, exld), 1e-16L);
+  }
+
+  // Non-biquadratic Case 3 (d2 == 0, d3 > 0): (x^2 + 2x + 2)^2 + 1 = x^4 + 4x^3 + 8x^2 + 8x + 5
+  {
+    std::array<double, 5> c = {5.0, 8.0, 8.0, 4.0, 1.0};
+    auto r = solve_real_double(c, true);
+    CHECK(qtest::all_roots_finite<double>(r));
+    std::array<cd, 5> cc = {5.0, 8.0, 8.0, 4.0, 1.0};
+    CHECK_LE(qtest::vieta_backward_error<double>(cc, r), 1e-14);
+  }
+}
+
+// ============================================================================
+// 13. O6c Tests: Real-Roots-Only API (find_real_roots & solve_monic_real)
+// ============================================================================
+TEST_CASE("o6c_find_real_roots_and_solve_monic_real") {
+  auto check_real_set = [](const double* got, int n, std::vector<double> expected, double tol) {
+    CHECK_EQ(n, static_cast<int>(expected.size()));
+    if (n != static_cast<int>(expected.size())) return;
+    std::vector<double> g(got, got + n);
+    std::sort(g.begin(), g.end());
+    std::sort(expected.begin(), expected.end());
+    for (int i = 0; i < n; ++i) {
+      CHECK(std::isfinite(g[i]));
+      double denom = std::abs(expected[i]);
+      double err = (denom == 0.0) ? std::abs(g[i] - expected[i]) : std::abs(g[i] - expected[i]) / denom;
+      CHECK_LE(err, tol);
+    }
+  };
+
+  double rr[4];
+
+  // 1. O6a (d == 0) via solve_monic_real: 4 real, 2 real, quadruple zero, overflow/underflow
+  {
+    int n = solve_monic_real(0.0, 0.0, 0.0, 0.0, rr);
+    check_real_set(rr, n, {0.0, 0.0, 0.0, 0.0}, 1e-15);
+
+    n = solve_monic_real(0.0, -7.0, 6.0, 0.0, rr);
+    check_real_set(rr, n, {-3.0, 0.0, 1.0, 2.0}, 1e-14);
+
+    n = solve_monic_real(0.0, 0.0, 8.0, 0.0, rr);  // x(x^3 + 8) -> 0, -2
+    check_real_set(rr, n, {-2.0, 0.0}, 1e-14);
+
+    n = solve_monic_real(-3.0, 2.0, 0.0, 0.0, rr);  // x^2(x-1)(x-2)
+    check_real_set(rr, n, {0.0, 0.0, 1.0, 2.0}, 1e-15);
+
+    n = solve_monic_real(0.0, 4.0, 0.0, 0.0, rr);  // x^2(x^2 + 4) -> 0, 0
+    check_real_set(rr, n, {0.0, 0.0}, 1e-15);
+
+    // Overflow & underflow in d == 0 real quadratic
+    n = solve_monic_real(1e200, 1.0, 0.0, 0.0, rr);
+    check_real_set(rr, n, {-1e200, -1e-200, 0.0, 0.0}, 1e-14);
+
+    n = solve_monic_real(0.0, 1e307, 0.0, 0.0, rr);
+    check_real_set(rr, n, {0.0, 0.0}, 1e-14);
+
+    n = solve_monic_real(-1e-200, -1e-200, 0.0, 0.0, rr);
+    check_real_set(rr, n, {-1e-100, 0.0, 0.0, 1e-100}, 1e-14);
+  }
+
+  // 2. O6b (biquadratic) via solve_monic_real: 0, 2, 4 real + overflow/underflow
+  {
+    CHECK_EQ(solve_monic_real(0.0, 6.0, 0.0, 25.0, rr), 0);   // diskr < 0
+    CHECK_EQ(solve_monic_real(0.0, 2.0, 0.0, 1.0, rr), 0);    // (x^2 + 1)^2
+    CHECK_EQ(solve_monic_real(0.0, 5.0, 0.0, 4.0, rr), 0);    // (x^2+1)(x^2+4)
+    CHECK_EQ(solve_monic_real(0.0, 6e150, 0.0, 25e300, rr), 0);
+
+    int n = solve_monic_real(0.0, -5.0, 0.0, -36.0, rr);  // (x^2 - 9)(x^2 + 4)
+    check_real_set(rr, n, {-3.0, 3.0}, 1e-15);
+
+    n = solve_monic_real(0.0, 0.0, 0.0, -16.0, rr);
+    check_real_set(rr, n, {-2.0, 2.0}, 1e-15);
+
+    n = solve_monic_real(0.0, -5.0, 0.0, 4.0, rr);
+    check_real_set(rr, n, {-2.0, -1.0, 1.0, 2.0}, 1e-15);
+
+    n = solve_monic_real(0.0, -1e300, 0.0, 1.0, rr);
+    check_real_set(rr, n, {-1e150, -1e-150, 1e-150, 1e150}, 1e-14);
+
+    n = solve_monic_real(0.0, -5e-154, 0.0, 4e-308, rr);
+    check_real_set(rr, n, {-2e-77, -1e-77, 1e-77, 2e-77}, 1e-14);
+
+    n = solve_monic_real(0.0, -1e300, 0.0, 1e-100, rr);
+    check_real_set(rr, n, {-1e150, 0.0, 0.0, 1e150}, 1e-14);
+  }
+
+  // 3. General quartics: Case 1 (4R, 2R+2C, 0R), Case 2 (0R & double real root), Case 3 (d3 <= 0 & d3 > 0)
+  {
+    // Case 1: 4 real roots (1, 2, 3, 4)
+    int n = solve_monic_real(-10.0, 35.0, -50.0, 24.0, rr);
+    check_real_set(rr, n, {1.0, 2.0, 3.0, 4.0}, 1e-14);
+
+    // Case 1: 2 real + 2 complex: (x-1)(x+2)(x^2 - 6x + 25) = (x^2 + x - 2)(x^2 - 6x + 25)
+    std::array<cld, 4> rs2r = {cld(1.0L), cld(-2.0L), cld(3.0L, 4.0L), cld(3.0L, -4.0L)};
+    auto c2r = qtest::coeffs_from_real_roots_ld<double>(rs2r);
+    n = solve_monic_real(c2r[3], c2r[2], c2r[1], c2r[0], rr);
+    check_real_set(rr, n, {-2.0, 1.0}, 1e-14);
+
+    // Case 1: 0 real roots (well-separated complex conjugate pairs -> Case 1 with both diskr < 0)
+    std::array<cld, 4> rs0r_c1 = {cld(10.0L, 1.0L), cld(10.0L, -1.0L),
+                                  cld(-10.0L, 2.0L), cld(-10.0L, -2.0L)};
+    auto c0r_c1 = qtest::coeffs_from_real_roots_ld<double>(rs0r_c1);
+    CHECK_EQ(solve_monic_real(c0r_c1[3], c0r_c1[2], c0r_c1[1], c0r_c1[0], rr), 0);
+
+    // Case 2 (d2 > 0, early exit with 0 real roots): shifted x^4 + 6x^2 + 25 and asymmetric 4C
+    std::array<cld, 4> rs0r_c2 = {cld(-0.05L, 1.0L), cld(-0.05L, -1.0L),
+                                  cld(0.05L, 1.005L), cld(0.05L, -1.005L)};
+    auto c0r_c2 = qtest::coeffs_from_real_roots_ld<double>(rs0r_c2);
+    CHECK_EQ(solve_monic_real(c0r_c2[3], c0r_c2[2], c0r_c2[1], c0r_c2[0], rr), 0);
+
+    // Case 3: d2 == 0, d3 <= 0 -> 4 real: (x^2 + 2x - 3)(x^2 + 2x - 8)
+    std::array<cld, 4> rsc3 = {cld(1.0L), cld(-3.0L), cld(2.0L), cld(-4.0L)};
+    auto cc3 = qtest::coeffs_from_real_roots_ld<double>(rsc3);
+    n = solve_monic_real(cc3[3], cc3[2], cc3[1], cc3[0], rr);
+    check_real_set(rr, n, {-4.0, -3.0, 1.0, 2.0}, 1e-14);
+
+    // Case 3: Table 1 Case 23 (d2 ~ 0, 2 real + 2 complex)
+    n = solve_monic_real(1.0, 1.0, 3.0 / 8.0, 1e-3, rr);
+    check_real_set(rr, n, {-0.4973141480600485, -0.00268585193995149}, 1e-13);
+
+    // Case 3: d2 == 0, d3 > 0 (non-biquadratic): (x^2 + 2x + 2)^2 + 1 = x^4 + 4x^3 + 8x^2 + 8x + 5
+    {
+      quartic<double> Qc3;
+      Qc3.set_check_always_d20(true);
+      CHECK_EQ(Qc3.solve_monic_real(4.0, 8.0, 8.0, 5.0, rr), 0);
+    }
+
+    // Multiple real roots (double real + complex conjugate, and quadruple real)
+    // (x - 3)^2 * (x^2 + 2x + 5) = x^4 - 4x^3 + 2x^2 - 12x + 45
+    n = solve_monic_real(-4.0, 2.0, -12.0, 45.0, rr);
+    check_real_set(rr, n, {3.0, 3.0}, 1e-7);
+
+    // (x - 3)^2 * ((x - 3)^2 + 4) = x^4 - 12x^3 + 58x^2 - 132x + 117
+    n = solve_monic_real(-12.0, 58.0, -132.0, 117.0, rr);
+    check_real_set(rr, n, {3.0, 3.0}, 1e-7);
+
+    // Table 1 Case 14: (x - 1000)^4
+    std::array<cld, 4> rs14 = {cld(1000.0L), cld(1000.0L), cld(1000.0L), cld(1000.0L)};
+    auto c14 = qtest::coeffs_from_real_roots_ld<double>(rs14);
+    n = solve_monic_real(c14[3], c14[2], c14[1], c14[0], rr);
+    check_real_set(rr, n, {1000.0, 1000.0, 1000.0, 1000.0}, 1e-12);
+
+    // Table 1 Case 22 (rescaling in solve_monic_real)
+    std::array<cld, 4> rs22 = {cld(1e154L), cld(1e152L), cld(10.0L), cld(1.0L)};
+    auto c22 = qtest::coeffs_from_real_roots_ld<double>(rs22);
+    n = solve_monic_real(c22[3], c22[2], c22[1], c22[0], rr);
+    check_real_set(rr, n, {1.0, 10.0, 1e152, 1e154}, 1e-14);
+  }
+
+  // 4. White-box Case 2 double real root check (P(x) = (x^2 + l1*x + l3)^2 + d2*(x + l2)^2)
+  {
+    quartic<double> Q;
+    // Exact double real root at x = -l2 = 3: (x^2 - 2x - 3)^2 + 4*(x - 3)^2 -> l1=-2, l2=-3, l3=-3
+    int n = QuarticTestAccess::check_case2_double_real_root(Q, -2.0, -3.0, -3.0, 1.0, rr);
+    check_real_set(rr, n, {3.0, 3.0}, 1e-15);
+
+    // With rfact scaling
+    n = QuarticTestAccess::check_case2_double_real_root(Q, -2.0, -3.0, -3.0, 10.0, rr);
+    check_real_set(rr, n, {30.0, 30.0}, 1e-15);
+
+    // Non-root (l2^2 - l1*l2 + l3 = 0.1 != 0)
+    n = QuarticTestAccess::check_case2_double_real_root(Q, -2.0, -3.0, -2.9, 1.0, rr);
+    CHECK_EQ(n, 0);
+  }
+
+  // 5. Member find_real_roots (non-monic, pvector, dynamic, float, long double, degenerate/complex)
+  {
+    quartic<double> Q;
+    pvector<double, 5> cpv;
+    // -3 * (x-1)(x-2)(x-3)(x-4)
+    cpv << -72.0, 150.0, -105.0, 30.0, -3.0;
+    Q.set_coeff(cpv);
+    int n = Q.find_real_roots(rr);
+    check_real_set(rr, n, {1.0, 2.0, 3.0, 4.0}, 1e-14);
+
+    pvector<double, 4> rpv;
+    n = Q.find_real_roots(rpv);
+    check_real_set(&rpv[0], n, {1.0, 2.0, 3.0, 4.0}, 1e-14);
+
+    n = solve_monic_real(-10.0, 35.0, -50.0, 24.0, rpv);
+    check_real_set(&rpv[0], n, {1.0, 2.0, 3.0, 4.0}, 1e-14);
+
+    // Degenerate c4 == 0 and complex polynomial error guards
+    cpv << 1.0, 2.0, 3.0, 4.0, 0.0;
+    Q.set_coeff(cpv);
+    std::streambuf* old = std::cout.rdbuf();
+    std::ostringstream sink;
+    std::cout.rdbuf(sink.rdbuf());
+    CHECK_EQ(Q.find_real_roots(rr), 0);
+    pvector<cd, 5> cc;
+    cc << cd(1, 1), cd(0), cd(0), cd(0), cd(1);
+    Q.set_coeff(cc);
+    CHECK_EQ(Q.find_real_roots(rr), 0);
+    std::cout.rdbuf(old);
+    CHECK(sink.str().find("not a quartic") != std::string::npos);
+    CHECK(sink.str().find("complex") != std::string::npos);
+
+    // Dynamic quartic<double, cd, true>
+    quartic<double, cd, true> Qdyn;
+    pvector<double, -1> cdyn(5);
+    cdyn << 24.0, -50.0, 35.0, -10.0, 1.0;
+    Qdyn.set_coeff(cdyn);
+    pvector<double, -1> rdyn(4);
+    n = Qdyn.find_real_roots(rdyn);
+    check_real_set(&rdyn[0], n, {1.0, 2.0, 3.0, 4.0}, 1e-14);
+
+    // float & long double
+    float rrf[4];
+    int nf = solve_monic_real(-10.0f, 35.0f, -50.0f, 24.0f, rrf);
+    CHECK_EQ(nf, 4);
+    if (nf == 4) {
+      std::vector<float> vf(rrf, rrf + 4);
+      std::sort(vf.begin(), vf.end());
+      CHECK_NEAR(vf[0], 1.0f, 1e-5f);
+      CHECK_NEAR(vf[3], 4.0f, 1e-5f);
+    }
+
+    long double rrld[4];
+    int nld = solve_monic_real(-10.0L, 35.0L, -50.0L, 24.0L, rrld);
+    CHECK_EQ(nld, 4);
+    if (nld == 4) {
+      std::vector<long double> vld(rrld, rrld + 4);
+      std::sort(vld.begin(), vld.end());
+      CHECK_NEAR(vld[0], 1.0L, 1e-14L);
+      CHECK_NEAR(vld[3], 4.0L, 1e-14L);
+    }
+  }
+
+  // 6. Randomized cross-validation: solve_monic_real must match solve_monic's real roots across Samples A-F
+  {
+    std::mt19937_64 rng(60603ULL);
+    std::uniform_real_distribution<double> u(-0.5, 0.5);
+    for (int sample = 0; sample < 6; ++sample) {
+      for (int t = 0; t < 80; ++t) {
+        std::array<double, 5> c;
+        if (sample == 0) {
+          std::array<cld, 4> rs = {cld(u(rng)), cld(u(rng)), cld(u(rng)), cld(u(rng))};
+          c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        } else if (sample == 1) {
+          double x = u(rng), y = u(rng);
+          std::array<cld, 4> rs = {cld(u(rng)), cld(u(rng)), cld(x, y), cld(x, -y)};
+          c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        } else if (sample == 2) {
+          double x1 = u(rng), y1 = u(rng), x2 = u(rng), y2 = u(rng);
+          std::array<cld, 4> rs = {cld(x1, y1), cld(x1, -y1), cld(x2, y2), cld(x2, -y2)};
+          c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        } else if (sample == 3) {
+          double x = u(rng) * 1e6, y = u(rng) * 1e6;
+          std::array<cld, 4> rs = {cld(u(rng)), cld(u(rng)), cld(x, y), cld(x, -y)};
+          c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        } else if (sample == 4) {
+          double x1 = u(rng) * 1e6, y1 = u(rng) * 1e6;
+          double x2 = u(rng) * 1e6, y2 = u(rng) * 1e6;
+          std::array<cld, 4> rs = {cld(x1, y1), cld(x1, -y1), cld(x2, y2), cld(x2, -y2)};
+          c = qtest::coeffs_from_real_roots_ld<double>(rs);
+        } else {
+          c = {u(rng), u(rng), u(rng), u(rng), 1.0};
+        }
+
+        cd r_all[4];
+        solve_monic(c[3], c[2], c[1], c[0], r_all);
+        std::vector<double> expected_real;
+        for (int i = 0; i < 4; ++i) {
+          if (r_all[i].imag() == 0.0) expected_real.push_back(r_all[i].real());
+        }
+
+        double r_only[4];
+        int nreal = solve_monic_real(c[3], c[2], c[1], c[0], r_only);
+        check_real_set(r_only, nreal, expected_real, 1e-13);
+      }
+    }
+  }
+}
+
 int main(int argc, char** argv) {
   return qtest::run_all(argc, argv);
 }

@@ -15,15 +15,31 @@
 #include <type_traits>
 #define Sqr(x) ((x)*(x))
 
-namespace oqs_detail {
+#ifndef OQS_ENABLE_O6A
+#define OQS_ENABLE_O6A 1
+#endif
+#ifndef OQS_ENABLE_O6B
+#define OQS_ENABLE_O6B 1
+#endif
 
 #if defined(__GNUC__) || defined(__clang__)
+#define OQS_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define OQS_NOINLINE __attribute__((noinline))
+#define OQS_COLD __attribute__((noinline, cold))
 #define OQS_ALWAYS_INLINE __attribute__((always_inline)) inline
 #elif defined(_MSC_VER)
+#define OQS_UNLIKELY(x) (x)
+#define OQS_NOINLINE __declspec(noinline)
+#define OQS_COLD __declspec(noinline)
 #define OQS_ALWAYS_INLINE __forceinline
 #else
+#define OQS_UNLIKELY(x) (x)
+#define OQS_NOINLINE
+#define OQS_COLD
 #define OQS_ALWAYS_INLINE inline
 #endif
+
+namespace oqs_detail {
 
 #if defined(__FMA__) || defined(FP_FAST_FMA) || defined(__FP_FAST_FMA) || defined(__ARM_FEATURE_FMA)
 #define OQS_HAS_HW_FMA_DOUBLE 1
@@ -432,6 +448,8 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
   using quarticbase<ntype,cmplx,dynamic>::is_cmplx;
   using roots_vtype = typename std::conditional<(dynamic==false), pvector<cmplx, 4>,
         pvector<cmplx, -1>>::type;
+  using real_roots_vtype = typename std::conditional<(dynamic==false), pvector<ntype, 4>,
+        pvector<ntype, -1>>::type;
 
   const ntype pigr=acos(ntype(-1.0));
   ntype eps05, meps, maxf, maxf2, maxf3, scalfact, cubic_rescal_fact;
@@ -440,15 +458,49 @@ class quartic: public numeric_limits<ntype>, public quarticbase<ntype,cmplx, dyn
   ntype goaleps;
   const cmplx I = cmplx(0.0,1.0);
   ntype fact_d0;
+  ntype minf2, minf3;
 
   inline void oqs_quartic_solver(roots_vtype& roots);
   inline void oqs_quartic_solver_cmplx(roots_vtype& roots);      
   inline void oqs_solve_cubic_analytic_depressed_handle_inf(ntype b, ntype c, ntype& sol) const;
   inline void oqs_solve_cubic_analytic_depressed_handle_inf_cmplx(cmplx b, cmplx c, cmplx& sol);
+  template <int Caller = 0>
   inline void oqs_solve_cubic_analytic_depressed(ntype b, ntype c, ntype& sol) const;
   inline void oqs_solve_cubic_analytic_depressed_cmplx(cmplx b, cmplx c, cmplx& sol);
   inline void oqs_calc_phi0(ntype a, ntype b, ntype c, ntype d, ntype& phi0, int scaled) const;
   inline void oqs_calc_phi0_cmplx(cmplx a, cmplx b, cmplx c, cmplx d, cmplx& phi0, int scaled);
+  inline void oqs_solve_quadratic_safe(ntype a, ntype b, cmplx roots[2]) const;
+  inline int oqs_solve_quadratic_real(ntype a, ntype b, ntype roots[2]) const;
+  inline int oqs_solve_quadratic_real_safe(ntype a, ntype b, ntype roots[2]) const;
+  inline void oqs_solve_quadratic_cmplx_safe(cmplx a, cmplx b, cmplx roots[2]) const;
+  OQS_NOINLINE void oqs_deflate_cubic_real(ntype a, ntype b, ntype c, ntype& x1, ntype& p1, ntype& q1) const;
+  OQS_NOINLINE void oqs_solve_d0(ntype a, ntype b, ntype c, cmplx roots[4]) const;
+  OQS_NOINLINE void oqs_solve_biquadratic(ntype b, ntype d, cmplx roots[4]) const;
+  OQS_COLD void oqs_solve_special(ntype a, ntype b, ntype c, ntype d, cmplx roots[4]) const;
+  OQS_NOINLINE int oqs_solve_d0_real(ntype a, ntype b, ntype c, ntype roots[4]) const;
+  OQS_NOINLINE int oqs_solve_biquadratic_real(ntype b, ntype d, ntype roots[4]) const;
+  OQS_COLD int oqs_solve_special_real(ntype a, ntype b, ntype c, ntype d, ntype roots[4]) const;
+  OQS_NOINLINE void oqs_solve_d0_cmplx(cmplx a, cmplx b, cmplx c, cmplx roots[4]);
+  OQS_NOINLINE void oqs_solve_biquadratic_cmplx(cmplx b, cmplx d, cmplx roots[4]) const;
+  OQS_COLD void oqs_solve_special_cmplx(cmplx a, cmplx b, cmplx c, cmplx d, cmplx roots[4]);
+  template <bool RealOnly, class RootOut>
+  inline typename std::conditional<RealOnly, int, void>::type
+  oqs_solve_monic_impl(ntype a, ntype b, ntype c, ntype d, RootOut* roots) const;
+  inline int oqs_check_case2_double_real_root(ntype l1, ntype l2, ntype l3, ntype rfact, ntype roots[4]) const
+    {
+      const ntype l2sq = l2 * l2;
+      const ntype q_val = oqs_detail::fma_nsub(l1, l2, l2sq) + l3;
+      const ntype q_scale = l2sq + abs(l1 * l2) + abs(l3);
+      if (OQS_UNLIKELY(!(isnan(q_val) || isinf(q_val)) &&
+                       abs(q_val) <= ntype(64.0) * meps * q_scale))
+        {
+          const ntype r = -l2 * rfact;
+          roots[0] = r;
+          roots[1] = r;
+          return 2;
+        }
+      return 0;
+    }
   inline ntype oqs_inv_abs(ntype x) const
     {
       ntype ax = abs(x);
@@ -688,6 +740,34 @@ public:
     {
       solve_monic(a, b, c, d, &roots[0]);
     }
+  inline int solve_monic_real(ntype a, ntype b, ntype c, ntype d, ntype roots[4]) const;
+  inline int solve_monic_real(ntype a, ntype b, ntype c, ntype d, real_roots_vtype& roots) const
+    {
+      return solve_monic_real(a, b, c, d, &roots[0]);
+    }
+  inline int find_real_roots(ntype roots[4])
+    {
+      if (is_cmplx == -1)
+        {
+          cout << "[ERROR] You have to set the quartic coefficients with set_coeff method first!\n";
+          exit(-1);
+        }
+      else if (is_cmplx != 0)
+        {
+          cout << "[find_real_roots] for a complex polynomial use find_roots instead!\n";
+          return 0;
+        }
+      if (coeff[4] == ntype(0.0))
+        {
+          cout << "That's not a quartic!\n";
+          return 0;
+        }
+      return solve_monic_real(cmon[3], cmon[2], cmon[1], cmon[0], roots);
+    }
+  inline int find_real_roots(real_roots_vtype& roots)
+    {
+      return find_real_roots(&roots[0]);
+    }
   inline void find_roots(roots_vtype& roots)
     {
       if (is_cmplx == -1)
@@ -730,6 +810,17 @@ public:
       //cout << "numeric digits=" << maxdigits << "\n";
       maxf2 = pow(maxf,0.5)/10.0;
       maxf3 = pow(maxf,1.0/3.0)/10.0;
+      const ntype minf = numeric_limits<ntype>::min();
+      if (minf > ntype(0.0))
+        {
+          minf2 = pow(minf, 0.5) * ntype(10.0);
+          minf3 = pow(minf, 1.0 / 3.0) * ntype(10.0);
+        }
+      else
+        {
+          minf2 = ntype(0.0);
+          minf3 = ntype(0.0);
+        }
       scalfact = pow(maxf,1.0/4.0)/1.618034;
       cubic_rescal_fact = pow(maxf, 1.0/3.0)/1.618034;
       goaleps=numeric_limits<ntype>::epsilon();   
@@ -1030,7 +1121,9 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 }
 
 
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx,dynamic>::oqs_solve_cubic_analytic_depressed(ntype b, ntype c, ntype& sol) const
+template <class ntype, class cmplx, bool dynamic>
+template <int Caller>
+void quartic<ntype,cmplx,dynamic>::oqs_solve_cubic_analytic_depressed(ntype b, ntype c, ntype& sol) const
 {
   /* find analytically the dominant root of a depressed cubic x^3+b*x+c 
    * (see sec. 2.2 in the manuscript) */ 
@@ -1614,22 +1707,525 @@ template <class ntype, class cmplx, bool dynamic> void  quartic<ntype,cmplx, dyn
       roots[1]=cmplx(-a/2.0,-sqrtd/2.0);      
     }   
 }
-template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::solve_monic(ntype a, ntype b, ntype c, ntype d, cmplx roots[4]) const
+template <class ntype, class cmplx, bool dynamic>
+void quartic<ntype, cmplx, dynamic>::oqs_solve_quadratic_safe(ntype a, ntype b, cmplx roots[2]) const
 {
-  /* USAGE:
-   *
-   * Stateless monic solver for the quartic equation
-   *
-   * x^4 + a*x^3 + b*x^2 + c*x + d = 0
-   *
-   * the four roots will be stored in the complex array roots[0..3]
-   *
-   * */
+  const ntype aa = abs(a);
+  const ntype ab = abs(b);
+  if (aa > maxf2 || ab > maxf2 ||
+      (aa < minf2 && ab < minf2 && (aa != ntype(0.0) || ab != ntype(0.0))))
+    {
+      const ntype sb = sqrt(ab);
+      const ntype s = (aa > sb) ? aa : sb;
+      const ntype as = a / s;
+      const ntype bs = (b / s) / s;
+      const ntype diskr = oqs_detail::fma_sub(as, as, ntype(4.0) * bs);
+      if (diskr >= ntype(0.0))
+        {
+          const ntype div = (as >= ntype(0.0)) ? (-as - sqrt(diskr)) : (-as + sqrt(diskr));
+          const ntype zmax = (div / ntype(2.0)) * s;
+          const ntype zmin = (zmax == ntype(0.0)) ? ntype(0.0) : (b / zmax);
+          roots[0] = cmplx(zmax, ntype(0.0));
+          roots[1] = cmplx(zmin, ntype(0.0));
+        }
+      else
+        {
+          const ntype sqrtd = sqrt(-diskr);
+          roots[0] = cmplx((-as / ntype(2.0)) * s, (sqrtd / ntype(2.0)) * s);
+          roots[1] = cmplx((-as / ntype(2.0)) * s, (-sqrtd / ntype(2.0)) * s);
+        }
+      return;
+    }
+  oqs_solve_quadratic(a, b, roots);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+int quartic<ntype, cmplx, dynamic>::oqs_solve_quadratic_real(ntype a, ntype b, ntype roots[2]) const
+{
+  const ntype diskr = oqs_detail::fma_sub(a, a, ntype(4.0) * b);
+  if (diskr >= ntype(0.0))
+    {
+      const ntype div = (a >= ntype(0.0)) ? (-a - sqrt(diskr)) : (-a + sqrt(diskr));
+      const ntype zmax = div / ntype(2.0);
+      const ntype zmin = (zmax == ntype(0.0)) ? ntype(0.0) : (b / zmax);
+      roots[0] = zmax;
+      roots[1] = zmin;
+      return 2;
+    }
+  return 0;
+}
+
+template <class ntype, class cmplx, bool dynamic>
+int quartic<ntype, cmplx, dynamic>::oqs_solve_quadratic_real_safe(ntype a, ntype b, ntype roots[2]) const
+{
+  const ntype aa = abs(a);
+  const ntype ab = abs(b);
+  if (aa > maxf2 || ab > maxf2 ||
+      (aa < minf2 && ab < minf2 && (aa != ntype(0.0) || ab != ntype(0.0))))
+    {
+      const ntype sb = sqrt(ab);
+      const ntype s = (aa > sb) ? aa : sb;
+      const ntype as = a / s;
+      const ntype bs = (b / s) / s;
+      const ntype diskr = oqs_detail::fma_sub(as, as, ntype(4.0) * bs);
+      if (diskr >= ntype(0.0))
+        {
+          const ntype div = (as >= ntype(0.0)) ? (-as - sqrt(diskr)) : (-as + sqrt(diskr));
+          const ntype zmax = (div / ntype(2.0)) * s;
+          const ntype zmin = (zmax == ntype(0.0)) ? ntype(0.0) : (b / zmax);
+          roots[0] = zmax;
+          roots[1] = zmin;
+          return 2;
+        }
+      return 0;
+    }
+  return oqs_solve_quadratic_real(a, b, roots);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+void quartic<ntype, cmplx, dynamic>::oqs_solve_quadratic_cmplx_safe(cmplx a, cmplx b, cmplx roots[2]) const
+{
+  const ntype aa = abs(a);
+  const ntype ab = abs(b);
+  if (aa > maxf2 || ab > maxf2 ||
+      (aa < minf2 && ab < minf2 && (aa != ntype(0.0) || ab != ntype(0.0))))
+    {
+      const ntype sb = sqrt(ab);
+      const ntype s = (aa > sb) ? aa : sb;
+      const cmplx as = a / cmplx(s);
+      const cmplx bs = (b / cmplx(s)) / cmplx(s);
+      const cmplx cdiskr = sqrt(as * as - cmplx(4.0) * bs);
+      const cmplx zx1 = -cmplx(0.5) * (as + cdiskr);
+      const cmplx zx2 = -cmplx(0.5) * (as - cdiskr);
+      const cmplx zxmax = ((abs(zx1) > abs(zx2)) ? zx1 : zx2) * cmplx(s);
+      const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : (b / zxmax);
+      roots[0] = zxmax;
+      roots[1] = zxmin;
+      return;
+    }
+  const cmplx cdiskr = sqrt(a * a - cmplx(4.0) * b);
+  const cmplx zx1 = -cmplx(0.5) * (a + cdiskr);
+  const cmplx zx2 = -cmplx(0.5) * (a - cdiskr);
+  const cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
+  const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : (b / zxmax);
+  roots[0] = zxmax;
+  roots[1] = zxmin;
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_deflate_cubic_real(ntype a, ntype b, ntype c,
+                                                            ntype& x1, ntype& p1, ntype& q1) const
+{
+  /* Solve monic cubic x^3 + a*x^2 + b*x + c = (x - x1)*(x^2 + p1*x + q1) for c != 0. */
+  ntype rfact = ntype(1.0);
+  ntype as = a, bs = b, cs = c;
+  const ntype aa = abs(a), ab = abs(b), ac = abs(c);
+  if (aa > maxf3 || ab > maxf2 || ac > maxf2 ||
+      (aa < minf3 && ab < minf2 && ac < minf2))
+    {
+      const ntype sb = sqrt(ab);
+      const ntype sc = cbrt(ac);
+      rfact = (aa > sb) ? ((aa > sc) ? aa : sc) : ((sb > sc) ? sb : sc);
+      as = a / rfact;
+      bs = (b / rfact) / rfact;
+      cs = ((c / rfact) / rfact) / rfact;
+    }
+
+  const ntype a3 = as / ntype(3.0);
+  const ntype p = oqs_detail::fma_nsub(as, a3, bs);
+  const ntype q = oqs_detail::fma_add(a3, oqs_detail::fma_sub(ntype(2.0) * a3, a3, bs), cs);
+  ntype y = ntype(0.0);
+  oqs_solve_cubic_analytic_depressed<1>(p, q, y);
+  ntype u = y - a3;
+
+  /* Refine real root u via Newton-Raphson on u^3 + as*u^2 + bs*u + cs = 0 */
+  ntype pu = oqs_detail::fma_add(u, oqs_detail::fma_add(u, u + as, bs), cs);
+  const ntype u2 = u * u;
+  const ntype pscale = abs(u * u2) + abs(as * u2) + abs(bs * u) + abs(cs);
+  if (abs(pu) > meps * pscale)
+    {
+      for (int iter = 0; iter < 8; ++iter)
+        {
+          const ntype dpu = oqs_detail::fma_add(u, oqs_detail::fma_add(ntype(3.0), u, ntype(2.0) * as), bs);
+          if (dpu == ntype(0.0))
+            break;
+          const ntype uold = u;
+          const ntype pold = pu;
+          u -= pu / dpu;
+          if (isnan(u) || isinf(u))
+            {
+              u = uold;
+              break;
+            }
+          pu = oqs_detail::fma_add(u, oqs_detail::fma_add(u, u + as, bs), cs);
+          if (pu == ntype(0.0))
+            break;
+          if (abs(pu) >= abs(pold))
+            {
+              u = uold;
+              break;
+            }
+        }
+    }
+
+  x1 = u * rfact;
+  if (x1 == ntype(0.0) && b != ntype(0.0))
+    {
+      x1 = -c / b;
+    }
+
+  /* Select best deflation among Forward, Composite, and Backward synthetic division */
+  const ntype inv_a = oqs_inv_abs(a);
+  const ntype inv_b = oqs_inv_abs(b);
+  const ntype inv_c = oqs_inv_abs(c);
+  auto eval_defl_err = [&](ntype pc, ntype qc) -> ntype {
+    const ntype tot = abs((pc - x1) - a) * inv_a +
+                      abs(oqs_detail::fma_nsub(pc, x1, qc) - b) * inv_b +
+                      abs(oqs_detail::fma_nsub(qc, x1, -c)) * inv_c;
+    return (isnan(tot) || isinf(tot)) ? maxf : tot;
+  };
+
+  p1 = a + x1;
+  q1 = oqs_detail::fma_add(p1, x1, b);
+  ntype best_err = eval_defl_err(p1, q1);
+
+  if (x1 != ntype(0.0) && best_err > ntype(16.0) * meps)
+    {
+      const ntype q_bwd = -c / x1;
+      if (!isnan(q_bwd) && !isinf(q_bwd))
+        {
+          const ntype p_comp = a + x1;
+          const ntype err_comp = eval_defl_err(p_comp, q_bwd);
+          if (err_comp < best_err)
+            {
+              best_err = err_comp;
+              p1 = p_comp;
+              q1 = q_bwd;
+            }
+          const ntype p_bwd = (q_bwd - b) / x1;
+          if (!isnan(p_bwd) && !isinf(p_bwd))
+            {
+              const ntype err_bwd = eval_defl_err(p_bwd, q_bwd);
+              if (err_bwd < best_err)
+                {
+                  p1 = p_bwd;
+                  q1 = q_bwd;
+                }
+            }
+        }
+    }
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_solve_d0(ntype a, ntype b, ntype c, cmplx roots[4]) const
+{
+  roots[0] = cmplx(ntype(0.0), ntype(0.0));
+  if (c == ntype(0.0))
+    {
+      roots[1] = cmplx(ntype(0.0), ntype(0.0));
+      oqs_solve_quadratic_safe(a, b, &roots[2]);
+      return;
+    }
+  ntype x1, p1, q1;
+  oqs_deflate_cubic_real(a, b, c, x1, p1, q1);
+  roots[1] = cmplx(x1, ntype(0.0));
+  oqs_solve_quadratic_safe(p1, q1, &roots[2]);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_NOINLINE int quartic<ntype, cmplx, dynamic>::oqs_solve_d0_real(ntype a, ntype b, ntype c, ntype roots[4]) const
+{
+  roots[0] = ntype(0.0);
+  if (c == ntype(0.0))
+    {
+      roots[1] = ntype(0.0);
+      return 2 + oqs_solve_quadratic_real_safe(a, b, &roots[2]);
+    }
+  ntype x1, p1, q1;
+  oqs_deflate_cubic_real(a, b, c, x1, p1, q1);
+  roots[1] = x1;
+  return 2 + oqs_solve_quadratic_real_safe(p1, q1, &roots[2]);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_solve_biquadratic(ntype b, ntype d, cmplx roots[4]) const
+{
+  /* Solve biquadratic x^4 + b*x^2 + d = 0 via y = x^2: y^2 + b*y + d = 0. */
+  const ntype ab = abs(b);
+  const ntype ad = abs(d);
+  ntype sy = ntype(1.0);
+  ntype s = ntype(1.0);
+  ntype bs = b;
+  ntype ds = d;
+  if (ab > maxf2 || ad > maxf2 ||
+      (ab < minf2 && ad < minf2 && (ab != ntype(0.0) || ad != ntype(0.0))))
+    {
+      const ntype sd = sqrt(ad);
+      sy = (ab > sd) ? ab : sd;
+      s = sqrt(sy);
+      bs = b / sy;
+      ds = (d / sy) / sy;
+    }
+
+  const ntype diskr = oqs_detail::fma_sub(bs, bs, ntype(4.0) * ds);
+  if (diskr >= ntype(0.0))
+    {
+      const ntype div = (bs >= ntype(0.0)) ? (-bs - sqrt(diskr)) : (-bs + sqrt(diskr));
+      const ntype y1 = (div / ntype(2.0)) * sy;
+      const ntype y2 = (y1 == ntype(0.0)) ? ntype(0.0) : (d / y1);
+      const ntype ys[2] = {y1, y2};
+      for (int k = 0; k < 2; ++k)
+        {
+          if (ys[k] > ntype(0.0))
+            {
+              const ntype r = sqrt(ys[k]);
+              roots[2 * k] = cmplx(r, ntype(0.0));
+              roots[2 * k + 1] = cmplx(-r, ntype(0.0));
+            }
+          else if (ys[k] < ntype(0.0))
+            {
+              const ntype r = sqrt(-ys[k]);
+              roots[2 * k] = cmplx(ntype(0.0), r);
+              roots[2 * k + 1] = cmplx(ntype(0.0), -r);
+            }
+          else
+            {
+              roots[2 * k] = cmplx(ntype(0.0), ntype(0.0));
+              roots[2 * k + 1] = cmplx(ntype(0.0), ntype(0.0));
+            }
+        }
+    }
+  else
+    {
+      /* Complex conjugate y = -bs/2 +- i*sqrt(-diskr)/2 with |y| = sqrt(ds). */
+      const ntype mod_y = sqrt(ds);
+      const ntype sqrtd = sqrt(-diskr);
+      ntype u, v;
+      if (bs >= ntype(0.0))
+        {
+          v = sqrt((mod_y + bs / ntype(2.0)) / ntype(2.0));
+          u = sqrtd / (ntype(4.0) * v);
+        }
+      else
+        {
+          u = sqrt((mod_y - bs / ntype(2.0)) / ntype(2.0));
+          v = sqrtd / (ntype(4.0) * u);
+        }
+      u *= s;
+      v *= s;
+      roots[0] = cmplx(u, v);
+      roots[1] = cmplx(u, -v);
+      roots[2] = cmplx(-u, v);
+      roots[3] = cmplx(-u, -v);
+    }
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_COLD void quartic<ntype, cmplx, dynamic>::oqs_solve_special(ntype a, ntype b, ntype c, ntype d, cmplx roots[4]) const
+{
+  if (d == ntype(0.0))
+    oqs_solve_d0(a, b, c, roots);
+  else
+    oqs_solve_biquadratic(b, d, roots);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_NOINLINE int quartic<ntype, cmplx, dynamic>::oqs_solve_biquadratic_real(ntype b, ntype d, ntype roots[4]) const
+{
+  const ntype ab = abs(b);
+  const ntype ad = abs(d);
+  ntype sy = ntype(1.0);
+  ntype bs = b;
+  ntype ds = d;
+  if (ab > maxf2 || ad > maxf2 ||
+      (ab < minf2 && ad < minf2 && (ab != ntype(0.0) || ad != ntype(0.0))))
+    {
+      const ntype sd = sqrt(ad);
+      sy = (ab > sd) ? ab : sd;
+      bs = b / sy;
+      ds = (d / sy) / sy;
+    }
+
+  const ntype diskr = oqs_detail::fma_sub(bs, bs, ntype(4.0) * ds);
+  if (diskr < ntype(0.0))
+    return 0;
+
+  const ntype div = (bs >= ntype(0.0)) ? (-bs - sqrt(diskr)) : (-bs + sqrt(diskr));
+  const ntype y1 = (div / ntype(2.0)) * sy;
+  const ntype y2 = (y1 == ntype(0.0)) ? ntype(0.0) : (d / y1);
+
+  const ntype ys[2] = {y1, y2};
+  int nreal = 0;
+  for (int k = 0; k < 2; ++k)
+    {
+      if (ys[k] > ntype(0.0))
+        {
+          const ntype r = sqrt(ys[k]);
+          roots[nreal++] = r;
+          roots[nreal++] = -r;
+        }
+      else if (ys[k] == ntype(0.0))
+        {
+          roots[nreal++] = ntype(0.0);
+          roots[nreal++] = ntype(0.0);
+        }
+    }
+  return nreal;
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_COLD int quartic<ntype, cmplx, dynamic>::oqs_solve_special_real(ntype a, ntype b, ntype c, ntype d, ntype roots[4]) const
+{
+  if (d == ntype(0.0))
+    return oqs_solve_d0_real(a, b, c, roots);
+  return oqs_solve_biquadratic_real(b, d, roots);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_solve_d0_cmplx(cmplx a, cmplx b, cmplx c, cmplx roots[4])
+{
+  roots[0] = cmplx(ntype(0.0), ntype(0.0));
+  if (c == cmplx(ntype(0.0)))
+    {
+      roots[1] = cmplx(ntype(0.0), ntype(0.0));
+      oqs_solve_quadratic_cmplx_safe(a, b, &roots[2]);
+      return;
+    }
+
+  ntype rfact = ntype(1.0);
+  cmplx as = a, bs = b, cs = c;
+  const ntype aa = abs(a), ab = abs(b), ac = abs(c);
+  if (aa > maxf3 || ab > maxf2 || ac > maxf2 ||
+      (aa < minf3 && ab < minf2 && ac < minf2))
+    {
+      const ntype sb = sqrt(ab);
+      const ntype sc = cbrt(ac);
+      rfact = (aa > sb) ? ((aa > sc) ? aa : sc) : ((sb > sc) ? sb : sc);
+      as = a / cmplx(rfact);
+      bs = (b / cmplx(rfact)) / cmplx(rfact);
+      cs = ((c / cmplx(rfact)) / cmplx(rfact)) / cmplx(rfact);
+    }
+
+  const cmplx a3 = as / cmplx(3.0);
+  const cmplx p = bs - as * a3;
+  const cmplx q = cs + a3 * (cmplx(2.0) * a3 * a3 - bs);
+  cmplx y = cmplx(ntype(0.0));
+  oqs_solve_cubic_analytic_depressed_cmplx(p, q, y);
+  cmplx u = y - a3;
+
+  cmplx pu = ((u + as) * u + bs) * u + cs;
+  const cmplx u2 = u * u;
+  const ntype pscale = abs(u * u2) + abs(as * u2) + abs(bs * u) + abs(cs);
+  if (abs(pu) > meps * pscale)
+    {
+      for (int iter = 0; iter < 8; ++iter)
+        {
+          const cmplx dpu = (cmplx(3.0) * u + cmplx(2.0) * as) * u + bs;
+          if (dpu == cmplx(ntype(0.0)))
+            break;
+          const cmplx uold = u;
+          const cmplx pold = pu;
+          u -= pu / dpu;
+          if (isnan(u.real()) || isinf(u.real()) || isnan(u.imag()) || isinf(u.imag()))
+            {
+              u = uold;
+              break;
+            }
+          pu = ((u + as) * u + bs) * u + cs;
+          if (pu == cmplx(ntype(0.0)))
+            break;
+          if (abs(pu) >= abs(pold))
+            {
+              u = uold;
+              break;
+            }
+        }
+    }
+
+  cmplx x1 = u * cmplx(rfact);
+  if (x1 == cmplx(ntype(0.0)) && b != cmplx(ntype(0.0)))
+    {
+      x1 = -c / b;
+    }
+
+  const ntype inv_a = oqs_inv_abs_cmplx(a);
+  const ntype inv_b = oqs_inv_abs_cmplx(b);
+  const ntype inv_c = oqs_inv_abs_cmplx(c);
+  auto eval_defl_err = [&](cmplx pc, cmplx qc) -> ntype {
+    const ntype tot = abs((pc - x1) - a) * inv_a +
+                      abs((qc - pc * x1) - b) * inv_b +
+                      abs((-qc * x1) - c) * inv_c;
+    return (isnan(tot) || isinf(tot)) ? maxf : tot;
+  };
+
+  cmplx p1 = a + x1;
+  cmplx q1 = b + p1 * x1;
+  ntype best_err = eval_defl_err(p1, q1);
+
+  if (x1 != cmplx(ntype(0.0)) && best_err > ntype(16.0) * meps)
+    {
+      const cmplx q_bwd = -c / x1;
+      if (!isnan(q_bwd.real()) && !isinf(q_bwd.real()) &&
+          !isnan(q_bwd.imag()) && !isinf(q_bwd.imag()))
+        {
+          const cmplx p_comp = a + x1;
+          const ntype err_comp = eval_defl_err(p_comp, q_bwd);
+          if (err_comp < best_err)
+            {
+              best_err = err_comp;
+              p1 = p_comp;
+              q1 = q_bwd;
+            }
+          const cmplx p_bwd = (q_bwd - b) / x1;
+          if (!isnan(p_bwd.real()) && !isinf(p_bwd.real()) &&
+              !isnan(p_bwd.imag()) && !isinf(p_bwd.imag()))
+            {
+              const ntype err_bwd = eval_defl_err(p_bwd, q_bwd);
+              if (err_bwd < best_err)
+                {
+                  p1 = p_bwd;
+                  q1 = q_bwd;
+                }
+            }
+        }
+    }
+
+  roots[1] = x1;
+  oqs_solve_quadratic_cmplx_safe(p1, q1, &roots[2]);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_NOINLINE void quartic<ntype, cmplx, dynamic>::oqs_solve_biquadratic_cmplx(cmplx b, cmplx d, cmplx roots[4]) const
+{
+  cmplx y[2];
+  oqs_solve_quadratic_cmplx_safe(b, d, y);
+  const cmplx s0 = sqrt(y[0]);
+  const cmplx s1 = sqrt(y[1]);
+  roots[0] = s0;
+  roots[1] = -s0;
+  roots[2] = s1;
+  roots[3] = -s1;
+}
+
+template <class ntype, class cmplx, bool dynamic>
+OQS_COLD void quartic<ntype, cmplx, dynamic>::oqs_solve_special_cmplx(cmplx a, cmplx b, cmplx c, cmplx d, cmplx roots[4])
+{
+  if (d == cmplx(ntype(0.0)))
+    oqs_solve_d0_cmplx(a, b, c, roots);
+  else
+    oqs_solve_biquadratic_cmplx(b, d, roots);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+template <bool RealOnly, class RootOut>
+typename std::conditional<RealOnly, int, void>::type
+quartic<ntype, cmplx, dynamic>::oqs_solve_monic_impl(ntype a, ntype b, ntype c, ntype d, RootOut* roots) const
+{
   ntype l2m[3], d2m[3], res[3], resmin, bl311, dml3l3;
   ntype phi0, aq, bq, cq, dq, d2, l1, l2, l3, errmin, errv[3], aqv[3], cqv[3], gamma, del2;
-  ntype acx_im=0, bcx_im=0;
+  ntype acx_im = ntype(0.0), bcx_im = ntype(0.0);
   int realcase[2], whichcase, k1, k, kmin, nsol;
-  ntype rfactsq, rfact=1.0;
+  ntype rfactsq, rfact = ntype(1.0);
 
   oqs_calc_phi0(a,b,c,d,phi0,0);
   //cout << "phi0=" << phi0 << "\n";
@@ -1815,28 +2411,17 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
    else if (d2 > 0)   
     {
       /* Case II eqs. (47)-(50) */
-      gamma=sqrt(d2); 
-      acx_im = gamma;
-      bcx_im = gamma*l2;
+      if constexpr (!RealOnly)
+        {
+          gamma=sqrt(d2); 
+          acx_im = gamma;
+          bcx_im = gamma*l2;
+        }
       realcase[0] = 0; 
     }
   else 
     realcase[0] = -1; // d2=0
   /* Case III: d2 is 0 or approximately 0 (in this case check which solution is better) */
-  //cout << setprecision(50) << "F=" << abs(d2)/(abs(2.*b/3.) + abs(phi0) + l1*l1)/meps << "\n";
-  //ntype minv = oqs_min3(abs(d2*d),abs(d2*d2*l2*l2),abs(l3*l3*d2));
-
-  // CRITICAL FIX: 
-  // if d2 == 0 then d3 != 0 and one has to consider 
-  // the case 3 (d2 = 0) to find quartic roots (see pags. 9-10 of my ACM 2020).
-  // To verify that d2==0 one can use Eq. (2) in my ACM remark, 
-  // but in addition one can also check if d3 != 0 by using Eq. (15). 
-  // To do this, we note that according to Eq.(15) 
-  // d3 = det(M)/d2 = d - d2*l2^2 + l3^2, i.e.
-  // det(M) = d2*d - d2^2*l2^2 + d2*l3^2
-  // hence to consider d3 != 0 we require that
-  // d3 > meps*min{abs(d2*d),abs(d2*d2*l2*l2),abs(l3*l3*d2)     
-  
   if (check_always_d20 || realcase[0]==-1 || abs(d2) <= fact_d0*d2_scale)
     {
       const ntype d3 = dml3l3;
@@ -1845,9 +2430,19 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	err0 = oqs_calc_err_d(errmin, d, inv_d, bq, dq);
       else if (realcase[0]==0)
 	{
-	  const cmplx acx(l1, acx_im);
-	  const cmplx bcx(l3, bcx_im);
-	  err0 = oqs_calc_err_abcd_cmplx(a, b, c, d, inv_a, inv_b, inv_c, inv_d, acx, bcx, conj(acx), conj(bcx));
+	  if constexpr (RealOnly)
+	    {
+	      const ntype g2 = sqrt(d2);
+	      const cmplx acx(l1, g2);
+	      const cmplx bcx(l3, g2 * l2);
+	      err0 = oqs_calc_err_abcd_cmplx(a, b, c, d, inv_a, inv_b, inv_c, inv_d, acx, bcx, conj(acx), conj(bcx));
+	    }
+	  else
+	    {
+	      const cmplx acx(l1, acx_im);
+	      const cmplx bcx(l3, bcx_im);
+	      err0 = oqs_calc_err_abcd_cmplx(a, b, c, d, inv_a, inv_b, inv_c, inv_d, acx, bcx, conj(acx), conj(bcx));
+	    }
 	}
       if (d3 <= 0)
 	{
@@ -1883,69 +2478,155 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
 	  if (realcase[0]==-1 || err1 < err0)
 	    {
 	      whichcase=1; // d2 = 0
-	      acx_im = ntype(0.0);
-	      bcx_im = sd3;
+	      if constexpr (!RealOnly)
+		{
+		  acx_im = ntype(0.0);
+		  bcx_im = sd3;
+		}
 	    }
 	}
     }
-  if (realcase[whichcase]==1)
+  if constexpr (RealOnly)
     {
-      /* if alpha1, beta1, alpha2 and beta2 are real first refine 
-       * the coefficient through a Newton-Raphson */
-      oqs_NRabcd(a,b,c,d,inv_a,inv_b,inv_c,inv_d,aq,bq,cq,dq);      
-      /* finally calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
-      oqs_solve_quadratic(aq,bq,&roots[0]);
-      oqs_solve_quadratic(cq,dq,&roots[2]);
+      (void)acx_im;
+      (void)bcx_im;
+      if (realcase[whichcase]==1)
+	{
+	  oqs_NRabcd(a,b,c,d,inv_a,inv_b,inv_c,inv_d,aq,bq,cq,dq);
+	  int nreal = oqs_solve_quadratic_real(aq, bq, &roots[0]);
+	  nreal += oqs_solve_quadratic_real(cq, dq, &roots[nreal]);
+	  if (rfact!=1.0)
+	    {
+	      for (k=0; k < nreal; k++)
+		roots[k] *= rfact;
+	    }
+	  return nreal;
+	}
+      if (whichcase==0)
+	{
+	  return oqs_check_case2_double_real_root(l1, l2, l3, rfact, roots);
+	}
+      return 0;
     }
   else
     {
-      /* complex coefficients of p1 and p2 */
-      if (whichcase==0) // d2!=0
+      if (realcase[whichcase]==1)
 	{
-	  const cmplx acx(l1, acx_im);
-	  const cmplx bcx(l3, bcx_im);
-	  const cmplx cdiskr=acx*acx/((cmplx)4.0)-bcx;
-	  /* calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
-	  const cmplx scdiskr = sqrt(cdiskr);
-	  const cmplx half_acx = -acx/((cmplx)2.0);
-	  const cmplx zx1=half_acx+scdiskr;
-	  const cmplx zx2=half_acx-scdiskr;
-	  const cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
-	  const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : bcx/zxmax;
-	  roots[0]=zxmin;
-	  roots[1]=conj(zxmin);
-	  roots[2]=zxmax;
-	  roots[3]=conj(zxmax);
+	  /* if alpha1, beta1, alpha2 and beta2 are real first refine 
+	   * the coefficient through a Newton-Raphson */
+	  oqs_NRabcd(a,b,c,d,inv_a,inv_b,inv_c,inv_d,aq,bq,cq,dq);      
+	  /* finally calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
+	  oqs_solve_quadratic(aq,bq,&roots[0]);
+	  oqs_solve_quadratic(cq,dq,&roots[2]);
 	}
-      else // d2 ~ 0
+      else
 	{
-	  const cmplx acx(l1);
-	  const cmplx bcx(l3, bcx_im);
-	  const cmplx ccx(l1);
-	  const cmplx dcx = conj(bcx);
-	  cmplx cdiskr=sqrt(acx*acx-cmplx(4.0)*bcx);
-	  cmplx zx1 = -cmplx(0.5)*(acx+cdiskr);
-	  cmplx zx2 = -cmplx(0.5)*(acx-cdiskr);
-	  cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
-	  cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : bcx/zxmax;
-	  roots[0] = zxmax;
-	  roots[1] = zxmin;
-	  cdiskr=sqrt(ccx*ccx-cmplx(4.0)*dcx);
-	  zx1 = -cmplx(0.5)*(ccx+cdiskr);
-	  zx2 = -cmplx(0.5)*(ccx-cdiskr);
-	  zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
-	  zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : dcx/zxmax;
-	  roots[2]= zxmax;
-	  roots[3]= zxmin;
+	  /* complex coefficients of p1 and p2 */
+	  if (whichcase==0) // d2!=0
+	    {
+	      const cmplx acx(l1, acx_im);
+	      const cmplx bcx(l3, bcx_im);
+	      const cmplx cdiskr=acx*acx/((cmplx)4.0)-bcx;
+	      /* calculate the roots as roots of p1(x) and p2(x) (see end of sec. 2.1) */
+	      const cmplx scdiskr = sqrt(cdiskr);
+	      const cmplx half_acx = -acx/((cmplx)2.0);
+	      const cmplx zx1=half_acx+scdiskr;
+	      const cmplx zx2=half_acx-scdiskr;
+	      const cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
+	      const cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : bcx/zxmax;
+	      roots[0]=zxmin;
+	      roots[1]=conj(zxmin);
+	      roots[2]=zxmax;
+	      roots[3]=conj(zxmax);
+	    }
+	  else // d2 ~ 0
+	    {
+	      const cmplx acx(l1);
+	      const cmplx bcx(l3, bcx_im);
+	      const cmplx ccx(l1);
+	      const cmplx dcx = conj(bcx);
+	      cmplx cdiskr=sqrt(acx*acx-cmplx(4.0)*bcx);
+	      cmplx zx1 = -cmplx(0.5)*(acx+cdiskr);
+	      cmplx zx2 = -cmplx(0.5)*(acx-cdiskr);
+	      cmplx zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
+	      cmplx zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : bcx/zxmax;
+	      roots[0] = zxmax;
+	      roots[1] = zxmin;
+	      cdiskr=sqrt(ccx*ccx-cmplx(4.0)*dcx);
+	      zx1 = -cmplx(0.5)*(ccx+cdiskr);
+	      zx2 = -cmplx(0.5)*(ccx-cdiskr);
+	      zxmax = (abs(zx1) > abs(zx2)) ? zx1 : zx2;
+	      zxmin = (zxmax == cmplx(0.0)) ? cmplx(0.0) : dcx/zxmax;
+	      roots[2]= zxmax;
+	      roots[3]= zxmin;
+	    }
+	}
+      if (rfact!=1.0)
+	{
+	  for (k=0; k < 4; k++)
+	    {
+	      roots[k] *= rfact;
+	    }
 	}
     }
-  if (rfact!=1.0)
+}
+
+template <class ntype, class cmplx, bool dynamic>
+void quartic<ntype, cmplx, dynamic>::solve_monic(ntype a, ntype b, ntype c, ntype d, cmplx roots[4]) const
+{
+  /* USAGE:
+   *
+   * Stateless monic solver for the quartic equation
+   *
+   * x^4 + a*x^3 + b*x^2 + c*x + d = 0
+   *
+   * the four roots will be stored in the complex array roots[0..3]
+   *
+   * */
+#if OQS_ENABLE_O6A && OQS_ENABLE_O6B
+  if (OQS_UNLIKELY(d == ntype(0.0) || (a == ntype(0.0) && c == ntype(0.0))))
     {
-      for (k=0; k < 4; k++)
-        {
-          roots[k] *= rfact;
-        }
+      oqs_solve_special(a, b, c, d, roots);
+      return;
     }
+#elif OQS_ENABLE_O6A
+  if (OQS_UNLIKELY(d == ntype(0.0)))
+    {
+      oqs_solve_d0(a, b, c, roots);
+      return;
+    }
+#elif OQS_ENABLE_O6B
+  if (OQS_UNLIKELY(a == ntype(0.0) && c == ntype(0.0)))
+    {
+      oqs_solve_biquadratic(b, d, roots);
+      return;
+    }
+#endif
+  oqs_solve_monic_impl<false>(a, b, c, d, roots);
+}
+
+template <class ntype, class cmplx, bool dynamic>
+int quartic<ntype, cmplx, dynamic>::solve_monic_real(ntype a, ntype b, ntype c, ntype d, ntype roots[4]) const
+{
+  /* Stateless monic real-roots-only solver for x^4 + a*x^3 + b*x^2 + c*x + d = 0.
+   * Writes real roots (including multiplicity) into roots[0..count-1] and returns count in 0..4. */
+#if OQS_ENABLE_O6A && OQS_ENABLE_O6B
+  if (OQS_UNLIKELY(d == ntype(0.0) || (a == ntype(0.0) && c == ntype(0.0))))
+    {
+      return oqs_solve_special_real(a, b, c, d, roots);
+    }
+#elif OQS_ENABLE_O6A
+  if (OQS_UNLIKELY(d == ntype(0.0)))
+    {
+      return oqs_solve_d0_real(a, b, c, roots);
+    }
+#elif OQS_ENABLE_O6B
+  if (OQS_UNLIKELY(a == ntype(0.0) && c == ntype(0.0)))
+    {
+      return oqs_solve_biquadratic_real(b, d, roots);
+    }
+#endif
+  return oqs_solve_monic_impl<true>(a, b, c, d, roots);
 }
 template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dynamic>::oqs_quartic_solver(roots_vtype& roots)
 {
@@ -1997,6 +2678,25 @@ template <class ntype, class cmplx, bool dynamic> void quartic<ntype,cmplx, dyna
   b=cmonc[2];
   c=cmonc[1];
   d=cmonc[0];
+#if OQS_ENABLE_O6A && OQS_ENABLE_O6B
+  if (OQS_UNLIKELY(d == cmplx(ntype(0.0)) || (a == cmplx(ntype(0.0)) && c == cmplx(ntype(0.0)))))
+    {
+      oqs_solve_special_cmplx(a, b, c, d, &roots[0]);
+      return;
+    }
+#elif OQS_ENABLE_O6A
+  if (OQS_UNLIKELY(d == cmplx(ntype(0.0))))
+    {
+      oqs_solve_d0_cmplx(a, b, c, &roots[0]);
+      return;
+    }
+#elif OQS_ENABLE_O6B
+  if (OQS_UNLIKELY(a == cmplx(ntype(0.0)) && c == cmplx(ntype(0.0))))
+    {
+      oqs_solve_biquadratic_cmplx(b, d, &roots[0]);
+      return;
+    }
+#endif
   oqs_calc_phi0_cmplx(a,b,c,d,phi0,0);
   // simple polynomial rescaling
   if (isnan(phi0.real())||isinf(phi0.real())||
@@ -2251,5 +2951,26 @@ template <class ntype, class cmplx = std::complex<ntype>, int N = 4>
 inline void solve_monic(ntype a, ntype b, ntype c, ntype d, pvector<cmplx, N>& roots)
 {
   solve_monic<ntype, cmplx>(a, b, c, d, &roots[0]);
+}
+
+template <class ntype, class cmplx = std::complex<ntype>>
+inline int solve_monic_real(ntype a, ntype b, ntype c, ntype d, ntype roots[4])
+{
+  if constexpr (std::is_floating_point_v<ntype>)
+    {
+      static const quartic<ntype, cmplx, false> solver;
+      return solver.solve_monic_real(a, b, c, d, roots);
+    }
+  else
+    {
+      const quartic<ntype, cmplx, false> solver;
+      return solver.solve_monic_real(a, b, c, d, roots);
+    }
+}
+
+template <class ntype, class cmplx = std::complex<ntype>, int N = 4>
+inline int solve_monic_real(ntype a, ntype b, ntype c, ntype d, pvector<ntype, N>& roots)
+{
+  return solve_monic_real<ntype, cmplx>(a, b, c, d, &roots[0]);
 }
 #endif
