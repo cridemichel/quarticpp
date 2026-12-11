@@ -86,7 +86,7 @@ EXTRA_CXXFLAGS ?=
 ALL_CXXFLAGS = $(CXXFLAGS) $(EXTRA_CXXFLAGS)
 CXXFLAGSMP = $(ALL_CXXFLAGS) $(HBHDRS)
 GCOV ?= gcov
-HEADERS=./quartic.hpp ./pvector.hpp ./quartic_batch.hpp ./quartic_batch_omp.hpp ./quartic_warm.hpp
+HEADERS=./quartic.hpp ./pvector.hpp ./quartic_batch.hpp ./quartic_batch_cmplx.hpp ./quartic_batch_omp.hpp ./quartic_warm.hpp
 LDFLAGS=-lm $(LIBS) 
 all: quartic quartic_mp quartic_cmplx accuracytest statanalysis
 
@@ -114,9 +114,9 @@ HAS_NATIVE_FMA  ?= $(if $(findstring __FMA__,$(NATIVE_MACROS)),1,0)
 OPENMP_MACROS := $(shell $(CXX) -fopenmp -dM -E -x c++ $(DEVNULL) 2>$(DEVNULL))
 HAS_OPENMP      ?= $(if $(findstring _OPENMP,$(OPENMP_MACROS)),1,0)
 
-TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector tests/test_fast_math_kernels tests/test_quartic_batch tests/test_quartic_warm tests/test_headers_odr
+TEST_BINS = tests/test_quartic_real tests/test_quartic_cmplx tests/test_pvector tests/test_fast_math_kernels tests/test_quartic_batch tests/test_quartic_batch_cmplx tests/test_quartic_warm tests/test_headers_odr
 ifeq ($(HAS_OPENMP),1)
-  TEST_BINS += tests/test_quartic_batch_omp
+  TEST_BINS += tests/test_quartic_batch_omp tests/test_quartic_batch_cmplx_omp
 endif
 
 COV_FLAGS = -Wall -Wextra -std=c++17 -O0 -g --coverage
@@ -126,16 +126,19 @@ COV_GCNO = tests/cov_real-test_quartic_real.gcno \
            tests/cov_pvec-test_pvector.gcno \
            tests/cov_fast_math-test_fast_math_kernels.gcno \
            tests/cov_batch-test_quartic_batch.gcno \
+           tests/cov_batch_cmplx-test_quartic_batch_cmplx.gcno \
            tests/cov_warm-test_quartic_warm.gcno
 ifeq ($(HAS_NATIVE_FMA),1)
   COV_GCNO += tests/cov_fast_math_nat-test_fast_math_kernels.gcno
 endif
 ifeq ($(HAS_NATIVE_AVX2),1)
   COV_GCNO += tests/cov_batch_avx2-test_quartic_batch.gcno \
-              tests/cov_batch_avx2_nofma-test_quartic_batch.gcno
+              tests/cov_batch_avx2_nofma-test_quartic_batch.gcno \
+              tests/cov_batch_cmplx_avx2-test_quartic_batch_cmplx.gcno
   COV_BATCH_AVX2_FLAGS = -march=native $(if $(filter 1,$(HAS_OPENMP)),-fopenmp,)
 else ifeq ($(HAS_OPENMP),1)
-  COV_GCNO += tests/cov_batch_omp-test_quartic_batch.gcno
+  COV_GCNO += tests/cov_batch_omp-test_quartic_batch.gcno \
+              tests/cov_batch_cmplx_omp-test_quartic_batch_cmplx.gcno
 endif
 
 tests/test_quartic_real: tests/test_quartic_real.cpp $(TEST_DEPS)
@@ -156,6 +159,12 @@ tests/test_quartic_batch: tests/test_quartic_batch.cpp $(TEST_DEPS)
 tests/test_quartic_batch_omp: tests/test_quartic_batch.cpp $(TEST_DEPS)
 	$(CXX) $(ALL_CXXFLAGS) -fopenmp -o $@ $<
 
+tests/test_quartic_batch_cmplx: tests/test_quartic_batch_cmplx.cpp $(TEST_DEPS)
+	$(CXX) $(ALL_CXXFLAGS) -o $@ $<
+
+tests/test_quartic_batch_cmplx_omp: tests/test_quartic_batch_cmplx.cpp $(TEST_DEPS)
+	$(CXX) $(ALL_CXXFLAGS) -fopenmp -o $@ $<
+
 tests/test_quartic_warm: tests/test_quartic_warm.cpp $(TEST_DEPS)
 	$(CXX) $(ALL_CXXFLAGS) -o $@ $<
 
@@ -174,10 +183,12 @@ test: $(TEST_BINS)
 	./tests/test_pvector
 	./tests/test_fast_math_kernels
 	./tests/test_quartic_batch
+	./tests/test_quartic_batch_cmplx
 	./tests/test_quartic_warm
 	./tests/test_headers_odr
 ifeq ($(HAS_OPENMP),1)
 	./tests/test_quartic_batch_omp
+	./tests/test_quartic_batch_cmplx_omp
 endif
 
 test_headers: tests/test_headers_odr
@@ -189,8 +200,9 @@ test_headers: tests/test_headers_odr
 test_werror:
 	$(MAKE) CXX="$(CXX)" EXTRA_CXXFLAGS="$(EXTRA_CXXFLAGS) -Wall -Wextra -Werror" quartic test test_fastmath test_headers
 
-test_omp: tests/test_quartic_batch_omp
+test_omp: tests/test_quartic_batch_omp tests/test_quartic_batch_cmplx_omp
 	./tests/test_quartic_batch_omp
+	./tests/test_quartic_batch_cmplx_omp
 
 test_fastmath: tests/test_quartic_real_fastmath
 	./tests/test_quartic_real_fastmath
@@ -198,7 +210,7 @@ test_fastmath: tests/test_quartic_real_fastmath
 bench: tests/bench_regression
 	./tests/bench_regression
 
-coverage: $(TEST_DEPS) tests/test_quartic_real.cpp tests/test_quartic_cmplx.cpp tests/test_pvector.cpp tests/test_fast_math_kernels.cpp tests/test_quartic_batch.cpp tests/test_quartic_warm.cpp
+coverage: $(TEST_DEPS) tests/test_quartic_real.cpp tests/test_quartic_cmplx.cpp tests/test_pvector.cpp tests/test_fast_math_kernels.cpp tests/test_quartic_batch.cpp tests/test_quartic_batch_cmplx.cpp tests/test_quartic_warm.cpp
 	rm -f *.gcda *.gcno *.gcov tests/*.gcda tests/*.gcno tests/*.gcov
 	$(CXX) $(COV_FLAGS) -o tests/cov_real tests/test_quartic_real.cpp
 	$(CXX) $(COV_FLAGS) -DFAST_MATH -o tests/cov_real_fm tests/test_quartic_real.cpp
@@ -206,6 +218,7 @@ coverage: $(TEST_DEPS) tests/test_quartic_real.cpp tests/test_quartic_cmplx.cpp 
 	$(CXX) $(COV_FLAGS) -o tests/cov_pvec tests/test_pvector.cpp
 	$(CXX) $(COV_FLAGS) -o tests/cov_fast_math tests/test_fast_math_kernels.cpp
 	$(CXX) $(COV_FLAGS) -o tests/cov_batch tests/test_quartic_batch.cpp
+	$(CXX) $(COV_FLAGS) -o tests/cov_batch_cmplx tests/test_quartic_batch_cmplx.cpp
 	$(CXX) $(COV_FLAGS) -o tests/cov_warm tests/test_quartic_warm.cpp
 	./tests/cov_real
 	./tests/cov_real_fm
@@ -213,6 +226,7 @@ coverage: $(TEST_DEPS) tests/test_quartic_real.cpp tests/test_quartic_cmplx.cpp 
 	./tests/cov_pvec
 	./tests/cov_fast_math
 	./tests/cov_batch
+	./tests/cov_batch_cmplx
 	./tests/cov_warm
 ifeq ($(HAS_NATIVE_FMA),1)
 	$(CXX) $(COV_FLAGS) -march=native -o tests/cov_fast_math_nat tests/test_fast_math_kernels.cpp
@@ -220,10 +234,12 @@ ifeq ($(HAS_NATIVE_FMA),1)
 endif
 ifeq ($(HAS_NATIVE_AVX2),1)
 	$(CXX) $(COV_FLAGS) $(COV_BATCH_AVX2_FLAGS) -o tests/cov_batch_avx2 tests/test_quartic_batch.cpp
+	$(CXX) $(COV_FLAGS) $(COV_BATCH_AVX2_FLAGS) -o tests/cov_batch_cmplx_avx2 tests/test_quartic_batch_cmplx.cpp
 	./tests/cov_batch_avx2
 ifeq ($(HAS_OPENMP),1)
 	OMP_NUM_THREADS=1 ./tests/cov_batch_avx2 batch_omp_contracts_and_multichunk_correctness
 endif
+	./tests/cov_batch_cmplx_avx2
 	$(CXX) $(COV_FLAGS) -mavx2 -mno-fma -o tests/cov_batch_avx2_nofma tests/test_quartic_batch.cpp
 	./tests/cov_batch_avx2_nofma batch_table1_24_packed_and_mixed_lanes
 	./tests/cov_batch_avx2_nofma batch_edge_cases_and_case2_simd
@@ -231,8 +247,10 @@ endif
 	./tests/cov_batch_avx2_nofma batch_float_math_contracts_sizes_and_edge_cases
 else ifeq ($(HAS_OPENMP),1)
 	$(CXX) $(COV_FLAGS) -fopenmp -o tests/cov_batch_omp tests/test_quartic_batch.cpp
+	$(CXX) $(COV_FLAGS) -fopenmp -o tests/cov_batch_cmplx_omp tests/test_quartic_batch_cmplx.cpp
 	./tests/cov_batch_omp
 	OMP_NUM_THREADS=1 ./tests/cov_batch_omp batch_omp_contracts_and_multichunk_correctness
+	./tests/cov_batch_cmplx_omp
 endif
 	@if command -v python3 >/dev/null 2>&1; then \
 	  python3 scripts/coverage_report.py --gcov "$(GCOV)" $(COV_GCNO); \
@@ -244,7 +262,7 @@ endif
 
 clean:
 	rm -f quartic quartic_mp quartic_cmplx accuracytest statanalysis *.o $(BREWINST) \
-	      $(TEST_BINS) tests/test_quartic_batch_omp tests/test_quartic_real_fastmath tests/test_headers_odr tests/bench_regression tests/cov_* \
+	      $(TEST_BINS) tests/test_quartic_batch_omp tests/test_quartic_batch_cmplx_omp tests/test_quartic_real_fastmath tests/test_headers_odr tests/bench_regression tests/cov_* \
 	      *.exe tests/*.exe *.gcda *.gcno *.gcov tests/*.gcda tests/*.gcno tests/*.gcov coverage.info coverage_summary.md
 
 .PHONY: all test test_fastmath test_omp test_headers test_werror bench coverage clean

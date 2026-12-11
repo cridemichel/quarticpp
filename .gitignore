@@ -28,6 +28,8 @@ tests/test_pvector
 tests/test_fast_math_kernels
 tests/test_quartic_batch
 tests/test_quartic_batch_omp
+tests/test_quartic_batch_cmplx
+tests/test_quartic_batch_cmplx_omp
 tests/test_quartic_warm
 tests/test_quartic_real_fastmath
 tests/test_headers_odr

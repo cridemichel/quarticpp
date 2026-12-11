@@ -2,6 +2,7 @@
 #define QUARTIC_BATCH_OMP_HPP
 
 #include "./quartic_batch.hpp"
+#include "./quartic_batch_cmplx.hpp"
 
 #include <cstddef>
 
@@ -140,6 +141,39 @@ inline void solve_batch_float_omp(std::size_t N,
                         re[0], re[1], re[2], re[3],
                         im[0], im[1], im[2], im[3],
                         min_chunk);
+}
+
+inline void solve_batch_cmplx_double_omp(std::size_t N,
+                                         const double* ar, const double* ai,
+                                         const double* br, const double* bi,
+                                         const double* cr, const double* ci,
+                                         const double* dr, const double* di,
+                                         double* re0, double* re1, double* re2, double* re3,
+                                         double* im0, double* im1, double* im2, double* im3,
+                                         std::size_t min_chunk = 2048) noexcept
+{
+  oqs_batch_omp_detail::dispatch_chunks(N, min_chunk, [=](std::size_t start, std::size_t count) noexcept {
+    solve_batch_cmplx_double(count,
+                             ar + start, ai + start, br + start, bi + start,
+                             cr + start, ci + start, dr + start, di + start,
+                             re0 + start, re1 + start, re2 + start, re3 + start,
+                             im0 + start, im1 + start, im2 + start, im3 + start);
+  });
+}
+
+inline void solve_batch_cmplx_double_omp(std::size_t N,
+                                         const double* ar, const double* ai,
+                                         const double* br, const double* bi,
+                                         const double* cr, const double* ci,
+                                         const double* dr, const double* di,
+                                         double* const re[4], double* const im[4],
+                                         std::size_t min_chunk = 2048) noexcept
+{
+  solve_batch_cmplx_double_omp(N,
+                               ar, ai, br, bi, cr, ci, dr, di,
+                               re[0], re[1], re[2], re[3],
+                               im[0], im[1], im[2], im[3],
+                               min_chunk);
 }
 
 #endif // QUARTIC_BATCH_OMP_HPP
