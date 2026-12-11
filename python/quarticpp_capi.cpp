@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-quarticpp-Commercial
+// Copyright (c) 2026 Cristiano De Michele
+// See LICENSE (GPL-3.0) and LICENSE-COMMERCIAL.md for commercial licensing.
+
 #ifndef QUARTICPP_BUILDING_DLL
 #define QUARTICPP_BUILDING_DLL
 #endif

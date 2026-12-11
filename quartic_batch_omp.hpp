@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-quarticpp-Commercial
+// Copyright (c) 2026 Cristiano De Michele
+// See LICENSE (GPL-3.0) and LICENSE-COMMERCIAL.md for commercial licensing.
+
 #ifndef QUARTIC_BATCH_OMP_HPP
 #define QUARTIC_BATCH_OMP_HPP
 

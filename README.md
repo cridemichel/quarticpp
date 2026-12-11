@@ -133,14 +133,27 @@ find_package(quarticpp CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE quarticpp::quarticpp)
 ```
 
+## Licensing (Dual License)
+
 **Copyright © 2026 Cristiano De Michele**
 
-Permission to make digital or hard copies of all or part of this work for personal or classroom use is granted without fee provided that copies are not made or distributed for profit or commercial advantage and that copies bear this notice and the full citation on the first page. Copyrights for components of this work owned by others than Cristiano De Michele must be honored. Abstracting with credit is permitted. To copy otherwise, or republish, to post on servers or to redistribute to lists, requires prior specific permission and/or a fee. Request permissions from cristiano.demichele@uniroma1.it.
-	
-**Citing**
+`quarticpp` is dual-licensed:
 
-If you use quarticpp in your research, please consider giving proper attribution by citing the following publication:
-	
+1. **Open Source / Academic (`GPL-3.0-only`):** Free to use, study, modify, and redistribute under the **GNU General Public License v3.0** — see [LICENSE](LICENSE).
+2. **Commercial License (`LicenseRef-quarticpp-Commercial`):** Required to embed or distribute `quarticpp` in proprietary / closed-source software without GPL-3.0 copyleft obligations — see [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md):
+   - **Small Business (< \$1M USD annual gross revenue):** **\$10 USD** one-time commercial license.
+   - **Enterprise (≥ \$1M USD annual gross revenue):** Custom commercial license.
+
+To request a commercial license, contact **cristiano.demichele@uniroma1.it** (see [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md) for the short registration template).
+
+## Contributing & CLA
+
+Contributions are welcome! Because `quarticpp` is dual-licensed, all contributors must agree to the **Contributor License Agreement** in [CLA.md](CLA.md) before a pull request can be merged. See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing, and PR guidelines.
+
+## Citing
+
+If you use `quarticpp` in your research, please give proper attribution by citing the following publication (also available in [CITATION.cff](CITATION.cff)):
+
 - A.G. Orellana and C. De Michele, Algorithm 1010: Boosting Efficiency in Solving Quartic Equations with No Compromise in Accuracy,
 *ACM Trans. Math. Softw.* **46**, 20:1-20:28 (2020) https://doi.org/10.1145/3386241
 

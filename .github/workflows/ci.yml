@@ -143,6 +143,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify dual-license, SPDX headers, and CLA automation
+        run: |
+          python3 scripts/verify_licensing.py
+          python3 -m unittest discover -s tests -p "test_cla_*.py" -v
+
       - name: Configure, build, and run CTest
         run: |
           cmake -B build \
@@ -154,7 +159,10 @@ jobs:
           ctest --test-dir build --output-on-failure
 
       - name: Install header-only package to staging prefix
-        run: cmake --install build --prefix build/install
+        run: |
+          cmake --install build --prefix build/install
+          test -f build/install/share/doc/quarticpp/LICENSE
+          test -f build/install/share/doc/quarticpp/LICENSE-COMMERCIAL.md
 
       - name: Verify external consumer via find_package(quarticpp CONFIG REQUIRED)
         run: |

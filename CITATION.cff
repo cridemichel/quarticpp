@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+title: "quarticpp"
+message: "If you use quarticpp in your research, please cite the accompanying ACM TOMS publication."
+type: software
+authors:
+  - family-names: "De Michele"
+    given-names: "Cristiano"
+    email: "cristiano.demichele@uniroma1.it"
+    affiliation: "Sapienza University of Rome"
+repository-code: "https://github.com/cridemichel/quarticpp"
+license: "GPL-3.0-only"
+preferred-citation:
+  type: article
+  authors:
+    - family-names: "Orellana"
+      given-names: "Alberto Giacomo"
+    - family-names: "De Michele"
+      given-names: "Cristiano"
+  title: "Algorithm 1010: Boosting Efficiency in Solving Quartic Equations with No Compromise in Accuracy"
+  journal: "ACM Transactions on Mathematical Software"
+  volume: 46
+  issue: 2
+  article: 20
+  start: 1
+  end: 28
+  year: 2020
+  doi: "10.1145/3386241"

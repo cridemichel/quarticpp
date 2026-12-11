@@ -140,6 +140,9 @@ if(QUARTICPP_INSTALL)
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/quarticpp"
   )
 
+  install(FILES LICENSE LICENSE-COMMERCIAL.md
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+  )
 
   install(EXPORT quarticppTargets
     FILE quarticppTargets.cmake

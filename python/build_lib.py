@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-quarticpp-Commercial
+# Copyright (c) 2026 Cristiano De Michele
+# See LICENSE (GPL-3.0) and LICENSE-COMMERCIAL.md for commercial licensing.
+
 """Cross-platform builder for the quarticpp C ABI shared library.
 
 Builds `python/quarticpp/_quarticpp.(dll|so|dylib)` from `python/quarticpp_capi.cpp`
