@@ -70,13 +70,16 @@ cases shown in Table 1 of the ACM paper.
 
 All headers are header-only C++17 with zero external dependencies for `float`/`double`/`long double`. See [docs/ENTRY_POINTS.md](docs/ENTRY_POINTS.md) for the full decision matrix, copy-paste examples, and verified benchmarks.
 
-| Header | Primary Entry Point(s) | Best For |
+| Header / Module | Primary Entry Point(s) | Best For |
 |---|---|---|
 | `quartic.hpp` | `solve_monic`, `solve_monic_real`, `quartic<T>::find_roots`, `find_real_roots` | General scalar real/complex quartics, real-roots-only fast path, and Boost/MPFR multiprecision |
 | `quartic_warm.hpp` | `solve_monic_warm`, `try_solve_monic_warm`, `solve_monic_real_warm`, `QuarticFactorHint` | Serial continuation loops (`N = 1`: ODE/DAE, EDMD, robotics IK, tracking) and hybrid miss-batching |
 | `quartic_batch.hpp` | `solve_batch_double`, `solve_batch_real_double`, `solve_batch_float` | SoA CPU SIMD batches (4-wide FP64 / 8-wide FP32 AVX2+FMA with portable scalar fallback) |
-| `quartic_batch_omp.hpp` | `solve_batch_double_omp`, `solve_batch_real_double_omp`, `solve_batch_float_omp` | Opt-in multi-core OpenMP CPU batches (`-fopenmp`, bit-for-bit identical to single-threaded batch) |
+| `quartic_batch_cmplx.hpp` | `solve_batch_cmplx_double` | 4-wide AVX2+FMA complex-coefficient FP64 SoA batch solver (portable scalar fallback) |
+| `quartic_batch_warm.hpp` | `QuarticBatchWarmHintsDouble`, `solve_batch_warm_double`, `try_solve_batch_warm_double` | 4-wide AVX2+FMA vectorized SoA warm-start batch solver for coupled continuation sweeps |
+| `quartic_batch_omp.hpp` | `solve_batch_{double,real_double,float,cmplx_double}_omp`, `[try_]solve_batch_warm_double_omp` | Opt-in multi-core OpenMP CPU batches (`-fopenmp`) for real, complex, and warm-start batches |
 | `pvector.hpp` | `pvector<T, N>` | Fixed-size / dynamic vector container used by `quartic<T>` |
+| [`python/quarticpp/`](python/README.md) | `solve_batch`, `solve_batch_real`, `solve_batch_cmplx`, `solve_batch_warm`, `try_solve_batch_warm`, `solve_poly`, `WarmHints` | Zero-copy Python/NumPy bindings over a standalone C ABI shared library (`ctypes`) |
 
 ## Testing & Coverage
 
@@ -90,6 +93,8 @@ make test_headers   # Verify standalone self-containment and multi-TU ODR linkag
 make test_werror    # Run quartic, test, test_fastmath, and test_headers with -Wall -Wextra -Werror
 make bench          # Run the scalar regression benchmark
 make coverage       # Build & run instrumented tests and print deduplicated per-header coverage
+make python_lib     # Build the standalone Python/NumPy C ABI shared library
+make python_test    # Build the shared library and run the pytest suite (43 tests)
 ```
 
 You can override the compiler or append strict flags directly:
